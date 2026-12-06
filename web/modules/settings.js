@@ -156,6 +156,30 @@ function renderView() {
 
         <section class="card stack">
           <div class="card-head">
+            <h3 class="card-title">Pinterest &amp; Contributor Defaults</h3>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="setPinBoard">Default Pinterest Board</label>
+              <input id="setPinBoard" type="text" value="${esc(settingsData.pinterest_default_board || "")}" placeholder="e.g. Illustration / Botanical">
+            </div>
+            <div class="field">
+              <label for="setPinPerDay">Default Pins Per Day</label>
+              <input id="setPinPerDay" type="number" min="1" max="50" value="${esc(settingsData.pinterest_pins_per_day ?? 5)}">
+            </div>
+            <div class="field">
+              <label for="setAdobeContribId">Adobe Contributor ID</label>
+              <input id="setAdobeContribId" type="text" class="mono" value="${esc(settingsData.adobe_contributor_id || "")}" placeholder="e.g. 24681012">
+            </div>
+            <div class="field">
+              <label for="setAdobeContribUser">Adobe Contributor Username</label>
+              <input id="setAdobeContribUser" type="text" value="${esc(settingsData.adobe_contributor_username || "")}" placeholder="e.g. design-studio">
+            </div>
+          </div>
+        </section>
+
+        <section class="card stack">
+          <div class="card-head">
             <h3 class="card-title">Default Prompt Studio Suffixes</h3>
             <button type="submit" class="btn btn-primary" id="saveSettingsBtn">Save Settings</button>
           </div>
@@ -434,6 +458,10 @@ function wireEvents() {
           suffix_video: rootEl.querySelector("#setSuffixVideo").value.trim(),
           suffix_image: rootEl.querySelector("#setSuffixImage").value.trim(),
           suffix_vector: rootEl.querySelector("#setSuffixVector").value.trim(),
+          pinterest_default_board: rootEl.querySelector("#setPinBoard")?.value.trim() || "",
+          pinterest_pins_per_day: Number(rootEl.querySelector("#setPinPerDay")?.value || 5),
+          adobe_contributor_id: rootEl.querySelector("#setAdobeContribId")?.value.trim() || "",
+          adobe_contributor_username: rootEl.querySelector("#setAdobeContribUser")?.value.trim() || "",
         };
         const res = await api("/api/settings", { method: "PUT", body: payload });
         settingsData = res.settings || payload;

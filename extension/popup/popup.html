@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Microstock for Pinterest</title>
+    <link rel="icon" type="image/png" href="../icons/icon-32.png" />
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body class="empty-mode">
+    <main class="app-shell">
+      <header class="app-header">
+        <div class="app-brand">
+          <span class="app-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="7" height="7" rx="2" />
+              <rect x="14" y="3" width="7" height="7" rx="2" />
+              <rect x="3" y="14" width="7" height="7" rx="2" />
+              <path d="M14 17.5h7M17.5 14v7" />
+            </svg>
+          </span>
+          <div>
+            <p class="app-name">Microstock for Pinterest</p>
+            <p class="app-tagline">Asset review &amp; CSV workspace</p>
+          </div>
+        </div>
+        <div class="header-badges">
+          <span class="studio-pill is-offline" id="studio-status-pill" title="Adobe Stock Studio local server status">Studio: Offline</span>
+          <span class="app-pill">CSV Studio</span>
+        </div>
+      </header>
+
+      <div class="notice" id="notice" role="status" hidden></div>
+      <div class="studio-open-bar" id="studio-open-bar" hidden>
+        <span id="studio-open-msg"></span>
+        <a class="studio-open-link" id="studio-open-link" href="http://127.0.0.1:8765/#pinterest" target="_blank" rel="noreferrer">Open in Studio</a>
+      </div>
+
+      <!-- Empty View -->
+      <section class="view view-empty" id="empty-view" aria-labelledby="empty-heading">
+        <div class="empty-content">
+          <div class="empty-hero">
+            <span class="hero-kicker">READY TO IMPORT</span>
+            <h1 class="hero-title" id="empty-heading">Turn your microstock portfolio into Pinterest-ready content.</h1>
+            <p class="hero-copy">Open a supported portfolio, listing, or asset page. We will collect the assets and prepare a clean CSV for Pinterest.</p>
+            <button class="primary-button scan-hero-btn" id="empty-scan-button" type="button">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <span>Scan current page</span>
+            </button>
+            <p class="empty-status" id="empty-status" hidden></p>
+          </div>
+
+          <!-- Showcase Platform -->
+          <div class="showcase-section">
+            <p class="showcase-title">Supported sources</p>
+            <div class="showcase-grid">
+              <div class="platform-card" title="Adobe Stock (Stable)">
+                <span class="platform-name">Adobe Stock</span>
+                <span class="mini-badge badge-stable">Stable</span>
+              </div>
+              <div class="platform-card" title="Dreamstime (Stable)">
+                <span class="platform-name">Dreamstime</span>
+                <span class="mini-badge badge-stable">Stable</span>
+              </div>
+              <div class="platform-card" title="Shutterstock (Beta)">
+                <span class="platform-name">Shutterstock</span>
+                <span class="mini-badge badge-beta">Beta</span>
+              </div>
+              <div class="platform-card" title="123RF (Beta)">
+                <span class="platform-name">123RF</span>
+                <span class="mini-badge badge-beta">Beta</span>
+              </div>
+              <div class="platform-card" title="Depositphotos (Beta)">
+                <span class="platform-name">Depositphotos</span>
+                <span class="mini-badge badge-beta">Beta</span>
+              </div>
+              <div class="platform-card" title="Freepik (Experimental)">
+                <span class="platform-name">Freepik</span>
+                <span class="mini-badge badge-exp">Exp</span>
+              </div>
+              <div class="platform-card" title="Vecteezy (Experimental)">
+                <span class="platform-name">Vecteezy</span>
+                <span class="mini-badge badge-exp">Exp</span>
+              </div>
+              <div class="platform-card" title="Canva My Designs (Foundation)">
+                <span class="platform-name">Canva</span>
+                <span class="mini-badge badge-oauth">Designs</span>
+              </div>
+            </div>
+            <p class="showcase-hint">Only use assets you own or have permission to promote.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Review View -->
+      <section class="view" id="review-view" aria-label="Hasil scan" hidden>
+        <header class="page-header">
+          <div>
+            <div class="source-header-row">
+              <span class="source-title" id="source-title">SCAN RESULTS</span>
+              <span class="status-badge" id="source-badge">STABLE</span>
+            </div>
+            <p class="eyebrow" id="review-eyebrow">SELECT ASSETS FOR YOUR PINTEREST BOARD</p>
+          </div>
+          <span class="count-label" id="review-count">0 / 0</span>
+        </header>
+
+        <!-- Stats Bar -->
+        <div class="stats-bar" id="stats-bar">
+          <span class="stat-chip"><span class="stat-dot dot-total"></span><span><strong id="stat-total">0</strong> found</span></span>
+          <span class="stat-chip stat-valid"><span class="stat-dot dot-valid"></span><span><strong id="stat-valid">0</strong> ready</span></span>
+          <span class="stat-chip stat-blocked"><span class="stat-dot dot-blocked"></span><span><strong id="stat-blocked">0</strong> blocked</span></span>
+        </div>
+
+        <div class="toolbar">
+          <label class="checkbox-label">
+            <input id="select-all" type="checkbox" />
+            <span>Select all</span>
+          </label>
+          <label class="sort-control">
+            <span class="sort-label">Urutkan</span>
+            <select class="sort-select" id="sort-mode">
+              <option value="page">Urutan halaman</option>
+              <option value="id-desc">File ID terbesar</option>
+              <option value="id-asc">File ID terkecil</option>
+            </select>
+          </label>
+          <button class="text-button" id="clear-all" type="button">Start over</button>
+        </div>
+
+        <section class="asset-list" id="asset-list" aria-live="polite"></section>
+
+        <div class="review-footer">
+          <label class="field-label" for="scan-board">Pinterest board</label>
+          <input class="text-input" id="scan-board" type="text" placeholder="Example: Animals / Cute Dogs" autocomplete="off" />
+          <p class="board-hint" id="board-hint" hidden></p>
+
+          <!-- Adobe Contributor Settings (Optional) -->
+          <div class="settings-section" id="adobe-settings-section" hidden>
+            <details class="settings-details">
+              <summary class="field-label settings-summary">Adobe contributor link</summary>
+              <div class="settings-fields">
+                <label class="field-label field-label-sm" for="adobe-contributor-id">Contributor ID</label>
+                <input class="text-input" id="adobe-contributor-id" type="text" placeholder="e.g. 24681012" autocomplete="off" />
+                <label class="field-label field-label-sm" for="adobe-contributor-username">Username</label>
+                <input class="text-input" id="adobe-contributor-username" type="text" placeholder="e.g. design-studio" autocomplete="off" />
+                <p class="settings-hint">Pinterest destination links will point to your Adobe Stock contributor profile.</p>
+              </div>
+            </details>
+          </div>
+
+          <!-- Studio Companion Settings (Optional) -->
+          <div class="settings-section" id="studio-settings-section">
+            <details class="settings-details">
+              <summary class="field-label settings-summary">Adobe Stock Studio bridge</summary>
+              <div class="settings-fields">
+                <label class="field-label field-label-sm" for="studio-url-input">Studio server URL</label>
+                <input class="text-input" id="studio-url-input" type="url" placeholder="http://127.0.0.1:8765" autocomplete="off" />
+                <p class="settings-hint">
+                  Send scanned assets directly to Studio for Gemini Pinterest SEO &amp; auto-drip scheduling.
+                  <a class="studio-inline-link" id="studio-open-direct" href="http://127.0.0.1:8765/#pinterest" target="_blank" rel="noreferrer">Open Studio</a>
+                </p>
+              </div>
+            </details>
+          </div>
+
+          <div class="review-action-row">
+            <button class="primary-button full-button" id="save-button" type="button" disabled>Save selection</button>
+            <button class="secondary-button studio-button full-button" id="send-studio-button" type="button" disabled>Send to Studio</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Detail Asset Modal -->
+      <dialog class="detail-modal" id="detail-modal">
+        <div class="detail-modal-content">
+          <div class="detail-modal-header">
+            <h2 class="detail-modal-title" id="detail-modal-title">Asset details</h2>
+            <button class="detail-close-btn" id="detail-close-btn" type="button" aria-label="Close">&times;</button>
+          </div>
+
+          <div class="detail-body">
+            <!-- Large Image Preview -->
+            <div class="detail-image-wrapper">
+              <img class="detail-large-image" id="detail-image" src="" alt="" />
+              <span class="detail-media-badge" id="detail-media-badge">READY</span>
+            </div>
+
+            <!-- Meta Details -->
+            <div class="detail-info-list">
+              <div class="detail-info-row">
+                <span class="detail-info-label">Pin title</span>
+                <p class="detail-info-value detail-title-text" id="detail-title-val">-</p>
+              </div>
+              <div class="detail-info-row">
+                <span class="detail-info-label">Metadata</span>
+                <p class="detail-info-value" id="detail-meta-val">-</p>
+              </div>
+              <div class="detail-info-row">
+                <span class="detail-info-label">Pinterest destination</span>
+                <a class="detail-link-val" id="detail-link-val" href="#" target="_blank" rel="noreferrer">-</a>
+              </div>
+              <div class="detail-info-row" id="detail-desc-row">
+                <span class="detail-info-label">Description</span>
+                <p class="detail-info-value detail-desc-text" id="detail-desc-val">-</p>
+              </div>
+              <div class="detail-info-row" id="detail-keywords-row">
+                <span class="detail-info-label">Keywords</span>
+                <div class="detail-tags-wrap" id="detail-tags-wrap"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="detail-actions">
+            <a class="secondary-button detail-open-web-btn" id="detail-open-web" href="#" target="_blank" rel="noreferrer">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                <polyline points="15 3 21 3 21 9"></polyline>
+                <line x1="10" y1="14" x2="21" y2="3"></line>
+              </svg>
+              <span>Open source</span>
+            </a>
+            <button class="secondary-button" id="detail-edit-btn" type="button">Edit metadata</button>
+            <button class="primary-button" id="detail-done-btn" type="button">Done</button>
+          </div>
+        </div>
+      </dialog>
+
+      <!-- Edit Asset Modal -->
+      <dialog class="edit-modal" id="edit-modal">
+        <form class="edit-form" id="edit-form" method="dialog">
+          <h2 class="edit-title">Edit asset metadata</h2>
+          
+          <label class="field-label" for="edit-title">
+            Pin title
+            <span class="char-count" id="title-count">0 / 100</span>
+          </label>
+          <input class="text-input" id="edit-title" type="text" maxlength="100" />
+
+          <label class="field-label" for="edit-desc">
+            Pin description
+            <span class="char-count" id="desc-count">0 / 500</span>
+          </label>
+          <textarea class="text-area" id="edit-desc" rows="3" maxlength="500"></textarea>
+
+          <label class="field-label" for="edit-keywords">Keywords (comma-separated)</label>
+          <input class="text-input" id="edit-keywords" type="text" placeholder="vector, capybara, cute animal" />
+
+          <div class="edit-actions">
+            <button class="secondary-button" id="edit-cancel" type="button">Cancel</button>
+            <button class="primary-button" id="edit-save" type="button">Apply changes</button>
+          </div>
+        </form>
+      </dialog>
+
+      <!-- Saved View -->
+      <section class="view" id="saved-view" aria-labelledby="saved-summary" hidden>
+        <div class="center-content">
+          <p class="saved-summary" id="saved-summary"></p>
+          <div class="saved-actions">
+            <button class="text-button back-button" id="saved-back-button" type="button">Back to review</button>
+            <button class="secondary-button studio-button" id="saved-send-studio-button" type="button">Send to Studio</button>
+            <button class="primary-button" id="continue-button" type="button">Create CSV</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Loading View -->
+      <section class="view" id="loading-view" aria-live="polite" hidden>
+        <div class="center-content">
+          <span class="spinner" aria-hidden="true"></span>
+          <h1 class="loading-title">Preparing your CSV</h1>
+          <p class="muted">Validating metadata and media URLs...</p>
+        </div>
+      </section>
+
+      <!-- CSV View -->
+      <section class="view" id="csv-view" aria-labelledby="csv-summary" hidden>
+        <header class="page-header actions-only">
+          <button class="text-button" id="csv-back-button" type="button">Back to review</button>
+        </header>
+
+        <div class="export-hero">
+          <span class="success-mark" aria-hidden="true">&#10003;</span>
+          <h1>Your CSV is ready</h1>
+          <p class="muted" id="csv-summary"></p>
+        </div>
+        <a class="download-link" id="download-link" href="#" download>Download Pinterest CSV</a>
+
+        <details class="requirements" open>
+          <summary>Upload to Pinterest</summary>
+          <ol class="tutorial-list">
+            <li>Use a Pinterest Business account on desktop.</li>
+            <li>Open <a href="https://www.pinterest.com/settings/" target="_blank" rel="noreferrer">Settings</a> → Import content.</li>
+            <li>Choose <strong>Upload .csv</strong> and select the downloaded file.</li>
+            <li>Review the imported data and confirm the upload.</li>
+          </ol>
+
+          <h2>CSV requirements</h2>
+          <ul class="requirements-list">
+            <li>Up to 200 images or videos per upload.</li>
+            <li><strong>Title</strong>: up to 100 characters.</li>
+            <li><strong>Media URL</strong>: a public direct URL to a JPEG, PNG, or MP4 file.</li>
+            <li><strong>Pinterest board</strong>: board name; add a section after <code>/</code>.</li>
+            <li><strong>Thumbnail</strong>: leave empty for images; required for video.</li>
+            <li><strong>Description</strong>: up to 500 characters.</li>
+            <li><strong>Link</strong>: the destination opened from the Pin.</li>
+            <li><strong>Publish date</strong>: optional; scheduled in UTC.</li>
+            <li><strong>Keywords</strong>: comma-separated keywords.</li>
+          </ul>
+          <a class="help-link" href="https://help.pinterest.com/en/business/article/bulk-upload-video-pins" target="_blank" rel="noreferrer">View Pinterest's guide</a>
+        </details>
+      </section>
+
+    </main>
+    <script src="../sources/asset-contract.js"></script>
+    <script src="../utils/validation.js"></script>
+    <script src="../utils/storage.js"></script>
+    <script src="../utils/csv.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

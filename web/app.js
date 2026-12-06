@@ -11,6 +11,7 @@ import { activateTrends, mountTrends } from "./modules/trends.js";
 import { mountUpscaler, openUpscaleJob } from "./modules/upscaler.js";
 import { mountVector, openVectorJob } from "./modules/vector.js";
 import { activateWorkflow, mountWorkflow } from "./modules/workflow.js";
+import { activatePinterest, mountPinterest } from "./modules/pinterest.js";
 
 const VIEW_TITLES = {
   workflow: {
@@ -36,6 +37,10 @@ const VIEW_TITLES = {
   metadata: {
     title: "Metadata & CSV",
     sub: "Review AI titles, keywords, Adobe Stock upload checkboxes, and export submission CSVs",
+  },
+  pinterest: {
+    title: "Pinterest Distribution",
+    sub: "Sync Chrome Extension scans across 8 microstock platforms, optimize with Gemini SEO, drip-schedule, and export 200-row CSVs",
   },
   settings: {
     title: "Settings & API Keys",
@@ -85,6 +90,7 @@ const appCtx = {
     if (viewId === "workflow") activateWorkflow(opts);
     if (viewId === "trends") activateTrends(opts);
     if (viewId === "prompts") activatePrompts(opts);
+    if (viewId === "pinterest") activatePinterest(opts);
     if (viewId === "settings") refreshSettings();
     if (viewId === "metadata" && opts.jobId) openMetadataJob(opts.jobId);
   },
@@ -188,9 +194,15 @@ async function bootstrap() {
   mountUpscaler(document.getElementById("view-upscaler"), appCtx);
   mountVector(document.getElementById("view-vector"), appCtx);
   mountMetadata(document.getElementById("view-metadata"), appCtx);
+  mountPinterest(document.getElementById("view-pinterest"), appCtx);
   mountSettings(document.getElementById("view-settings"), appCtx);
 
   initJobs(appCtx);
+
+  const hashView = window.location.hash.replace(/^#/, "").trim();
+  if (hashView && VIEW_TITLES[hashView]) {
+    appCtx.navigate(hashView);
+  }
 }
 
 bootstrap();

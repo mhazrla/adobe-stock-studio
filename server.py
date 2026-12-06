@@ -39,6 +39,25 @@ from studio.metadata import (
     run_meta_batch,
     update_meta_row,
 )
+from studio.pinterest import (
+    SUPPORTED_SOURCES as PINTEREST_SOURCES,
+    apply_batch_contributor_links,
+    apply_drip_schedule,
+    bulk_select_items,
+    clear_drip_schedule,
+    clear_export_history as pin_clear_history,
+    delete_batch as pin_delete_batch,
+    export_batch_csv,
+    export_batch_zip_bytes,
+    get_batch as pin_get_batch,
+    get_export_history as pin_get_history,
+    import_batch as pin_import_batch,
+    import_from_csv_text as pin_import_csv,
+    list_batches as pin_list_batches,
+    optimize_batch_with_gemini,
+    update_batch as pin_update_batch,
+    update_batch_item as pin_update_item,
+)
 from studio.prompts import (
     analyze_reference_style,
     delete_custom_style,
@@ -75,11 +94,43 @@ from studio.workflows import (
 WEB_DIR = BASE_DIR / "web"
 
 
+def _is_allowed_local_origin(origin: str) -> bool:
+    orig = str(origin or "").strip().lower()
+    if not orig:
+        return False
+    return (
+        orig.startswith("chrome-extension://")
+        or orig.startswith("http://127.0.0.1:")
+        or orig == "http://127.0.0.1"
+        or orig.startswith("http://localhost:")
+        or orig == "http://localhost"
+    )
+
+
 def create_app(*, jobs_dir: Path | None = None) -> Flask:
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024 * 1024  # 2 GB max per individual upload request
     jm = JobManager(jobs_dir=jobs_dir or JOBS_DIR, max_workers=3)
     app.config["JOB_MANAGER"] = jm
+
+    @app.before_request
+    def _cors_preflight():
+        if request.method == "OPTIONS" and request.path.startswith("/api/"):
+            origin = request.headers.get("Origin", "")
+            if not _is_allowed_local_origin(origin):
+                return Response(status=403)
+            return Response(status=204)
+        return None
+
+    @app.after_request
+    def _cors_headers(response):
+        origin = request.headers.get("Origin", "")
+        if _is_allowed_local_origin(origin):
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+            response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+            response.headers["Vary"] = "Origin"
+        return response
 
     def _err(msg: str, status: int = 400):
         return jsonify({"error": str(msg)}), status
@@ -163,6 +214,9 @@ def create_app(*, jobs_dir: Path | None = None) -> Flask:
             "adobe_video_max_mp": round(ADOBE_VIDEO_MAX_PIXELS / 1_000_000, 2),
             "adobe_image_max_mp": round(ADOBE_IMAGE_MAX_PIXELS / 1_000_000, 1),
             "categories": CATEGORIES,
+            "extension_dir": str(BASE_DIR / "extension"),
+            "pinterest_batches": len(pin_list_batches()),
+            "pinterest_sources": PINTEREST_SOURCES,
         })
 
     @app.post("/api/fs/scan")
@@ -1056,6 +1110,204 @@ def create_app(*, jobs_dir: Path | None = None) -> Flask:
             return _err(str(exc), 404)
         except Exception as exc:  # noqa: BLE001
             return _err(str(exc), 400)
+
+    # --------------------------------------------------------------- Pinterest
+
+    @app.get("/api/pinterest/batches")
+    def api_pin_batches():
+        return jsonify({"batches": pin_list_batches(), "sources": PINTEREST_SOURCES})
+
+    @app.post("/api/pinterest/import")
+    def api_pin_import():
+        data = request.get_json(silent=True) or {}
+        try:
+            batch = pin_import_batch(
+                data.get("assets") or [],
+                source=str(data.get("source") or ""),
+                page_url=str(data.get("page_url") or ""),
+                board_name=str(data.get("board_name") or ""),
+                name=str(data.get("name") or ""),
+                adobe_contributor_id=str(data.get("adobe_contributor_id") or ""),
+                adobe_contributor_username=str(data.get("adobe_contributor_username") or ""),
+                workflow_id=str(data.get("workflow_id") or ""),
+            )
+            return jsonify({"batch": batch}), 201
+        except Exception as exc:  # noqa: BLE001
+            return _err(str(exc), 400)
+
+    @app.post("/api/pinterest/import-csv")
+    def api_pin_import_csv():
+        data = request.get_json(silent=True) or {}
+        try:
+            batch = pin_import_csv(
+                str(data.get("csv_text") or ""),
+                name=str(data.get("name") or ""),
+                board_name=str(data.get("board_name") or ""),
+            )
+            return jsonify({"batch": batch}), 201
+        except Exception as exc:  # noqa: BLE001
+            return _err(str(exc), 400)
+
+    @app.get("/api/pinterest/batches/<batch_id>")
+    def api_pin_get_batch(batch_id: str):
+        batch = pin_get_batch(batch_id)
+        if not batch:
+            return _err("Pinterest batch not found.", 404)
+        return jsonify({"batch": batch})
+
+    @app.put("/api/pinterest/batches/<batch_id>")
+    def api_pin_update_batch(batch_id: str):
+        data = request.get_json(silent=True) or {}
+        try:
+            return jsonify({"batch": pin_update_batch(batch_id, data)})
+        except KeyError as exc:
+            return _err(str(exc), 404)
+        except Exception as exc:  # noqa: BLE001
+            return _err(str(exc), 400)
+
+    @app.delete("/api/pinterest/batches/<batch_id>")
+    def api_pin_delete_batch(batch_id: str):
+        if not pin_delete_batch(batch_id):
+            return _err("Pinterest batch not found.", 404)
+        return jsonify({"ok": True})
+
+    @app.put("/api/pinterest/batches/<batch_id>/items/<item_id>")
+    def api_pin_update_item(batch_id: str, item_id: str):
+        data = request.get_json(silent=True) or {}
+        try:
+            return jsonify({"batch": pin_update_item(batch_id, item_id, data)})
+        except KeyError as exc:
+            return _err(str(exc), 404)
+        except Exception as exc:  # noqa: BLE001
+            return _err(str(exc), 400)
+
+    @app.post("/api/pinterest/batches/<batch_id>/select")
+    def api_pin_select(batch_id: str):
+        data = request.get_json(silent=True) or {}
+        try:
+            batch = bulk_select_items(
+                batch_id,
+                action=str(data.get("action") or "ready"),
+                board_name=str(data.get("board_name") or ""),
+            )
+            return jsonify({"batch": batch})
+        except KeyError as exc:
+            return _err(str(exc), 404)
+        except Exception as exc:  # noqa: BLE001
+            return _err(str(exc), 400)
+
+    @app.post("/api/pinterest/batches/<batch_id>/contributor-links")
+    def api_pin_contributor_links(batch_id: str):
+        data = request.get_json(silent=True) or {}
+        try:
+            batch = apply_batch_contributor_links(
+                batch_id,
+                str(data.get("adobe_contributor_id") or data.get("contributor_id") or ""),
+                str(data.get("adobe_contributor_username") or data.get("username") or ""),
+            )
+            return jsonify({"batch": batch})
+        except KeyError as exc:
+            return _err(str(exc), 404)
+        except Exception as exc:  # noqa: BLE001
+            return _err(str(exc), 400)
+
+    @app.post("/api/pinterest/batches/<batch_id>/optimize")
+    def api_pin_optimize(batch_id: str):
+        data = request.get_json(silent=True) or {}
+        try:
+            res = optimize_batch_with_gemini(
+                batch_id,
+                item_ids=data.get("item_ids"),
+                angle_hint=str(data.get("angle_hint") or ""),
+                suggest_board=bool(data.get("suggest_board", False)),
+                model=data.get("model") or None,
+            )
+            return jsonify(res)
+        except KeyError as exc:
+            return _err(str(exc), 404)
+        except Exception as exc:  # noqa: BLE001
+            return _err(str(exc), 400)
+
+    @app.post("/api/pinterest/batches/<batch_id>/schedule")
+    def api_pin_schedule(batch_id: str):
+        data = request.get_json(silent=True) or {}
+        try:
+            if data.get("clear"):
+                return jsonify(clear_drip_schedule(batch_id))
+            res = apply_drip_schedule(
+                batch_id,
+                start_date=str(data.get("start_date") or ""),
+                pins_per_day=int(data.get("pins_per_day") or 5),
+                start_hour_utc=int(data["start_hour_utc"]) if data.get("start_hour_utc") not in (None, "") else 14,
+                interval_minutes=int(data["interval_minutes"]) if data.get("interval_minutes") not in (None, "") else None,
+                sort_mode=data.get("sort_mode") or None,
+                skip_duplicates=bool(data.get("skip_duplicates", False)),
+            )
+            return jsonify(res)
+        except KeyError as exc:
+            return _err(str(exc), 404)
+        except Exception as exc:  # noqa: BLE001
+            return _err(str(exc), 400)
+
+    @app.post("/api/pinterest/batches/<batch_id>/export")
+    def api_pin_export(batch_id: str):
+        data = request.get_json(silent=True) or {}
+        try:
+            res = export_batch_csv(
+                batch_id,
+                board_name=data.get("board_name"),
+                sort_mode=data.get("sort_mode"),
+                skip_duplicates=bool(data.get("skip_duplicates", True)),
+                chunk_size=int(data.get("chunk_size") or 200),
+                record_history=bool(data.get("record_history", False)),
+            )
+            return jsonify(res)
+        except KeyError as exc:
+            return _err(str(exc), 404)
+        except Exception as exc:  # noqa: BLE001
+            return _err(str(exc), 400)
+
+    @app.post("/api/pinterest/batches/<batch_id>/download")
+    def api_pin_download(batch_id: str):
+        data = request.get_json(silent=True) or {}
+        try:
+            res = export_batch_csv(
+                batch_id,
+                board_name=data.get("board_name"),
+                sort_mode=data.get("sort_mode"),
+                skip_duplicates=bool(data.get("skip_duplicates", True)),
+                chunk_size=int(data.get("chunk_size") or 200),
+                record_history=bool(data.get("record_history", True)),
+            )
+            files = res["files"]
+            if len(files) == 1:
+                content_bytes = ("\ufeff" + files[0]["content"]).encode("utf-8")
+                return Response(
+                    content_bytes,
+                    mimetype="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{files[0]["filename"]}"'},
+                )
+            zip_bytes = export_batch_zip_bytes(res)
+            zip_name = files[0]["filename"].replace("_part01.csv", ".zip")
+            return Response(
+                zip_bytes,
+                mimetype="application/zip",
+                headers={"Content-Disposition": f'attachment; filename="{zip_name}"'},
+            )
+        except KeyError as exc:
+            return _err(str(exc), 404)
+        except Exception as exc:  # noqa: BLE001
+            return _err(str(exc), 400)
+
+    @app.get("/api/pinterest/history")
+    def api_pin_history_get():
+        records = pin_get_history()
+        return jsonify({"count": len(records), "records": records})
+
+    @app.delete("/api/pinterest/history")
+    def api_pin_history_delete():
+        pin_clear_history()
+        return jsonify({"ok": True, "count": 0})
 
     return app
 

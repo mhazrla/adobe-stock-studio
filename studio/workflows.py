@@ -15,7 +15,7 @@ from .upscaler import EXTENSIONS, VIDEO_EXTENSIONS as UP_VIDEO_EXT, run_upscale_
 from .vector import IMG_EXTENSIONS, VECTOR_PRESETS, resolve_vector_opts, run_vector_batch
 
 WORKFLOWS_FILE = DATA_DIR / "workflows.json"
-STAGES = ["trends", "prompts", "intake", "process", "metadata"]
+STAGES = ["trends", "prompts", "intake", "process", "metadata", "pinterest"]
 _WF_LOCK = threading.RLock()
 
 
@@ -40,12 +40,24 @@ def _save_all(items: list[dict]) -> None:
         os.replace(tmp, WORKFLOWS_FILE)
 
 
+def _normalize_workflow(wf: dict) -> dict:
+    stages = wf.setdefault("stages", {})
+    for st in STAGES:
+        stages.setdefault(st, "pending")
+    ctx = wf.setdefault("context", {})
+    ctx.setdefault("pinterest_batch_ids", [])
+    return wf
+
+
 def list_workflows() -> list[dict]:
-    return _load_all()
+    return [_normalize_workflow(w) for w in _load_all()]
 
 
 def get_workflow(wf_id: str) -> dict | None:
-    return next((w for w in _load_all() if w.get("id") == wf_id), None)
+    for w in _load_all():
+        if w.get("id") == wf_id:
+            return _normalize_workflow(w)
+    return None
 
 
 def create_workflow(
@@ -88,6 +100,7 @@ def create_workflow(
             "skip_process": False,
             "process_job_id": "",
             "meta_job_id": "",
+            "pinterest_batch_ids": (initial_data or {}).get("pinterest_batch_ids", []),
         },
         "created_at": _now(),
         "updated_at": _now(),

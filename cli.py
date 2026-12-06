@@ -6,6 +6,13 @@ import sys
 from pathlib import Path
 
 from studio.metadata import run_meta_batch
+from studio.pinterest import (
+    apply_drip_schedule,
+    export_batch_csv,
+    export_batch_zip_bytes,
+    list_batches as pin_list_batches,
+    optimize_batch_with_gemini,
+)
 from studio.prompts import export_prompts, generate_prompts
 from studio.trends import check_niche, research_trends
 from studio.upscaler import EXTENSIONS, VIDEO_EXTENSIONS, compute_planned_size, probe_media_size, scan_media_folder, upscale_file
@@ -61,6 +68,16 @@ def build_parser() -> argparse.ArgumentParser:
     s_mt.add_argument("-o", "--output", type=Path, default=None)
     s_mt.add_argument("--hint", default="")
     s_mt.add_argument("--model", default=None)
+
+    s_pn = sub.add_parser("pinterest", help="List, Gemini-optimize, schedule, or export Pinterest batches")
+    s_pn.add_argument("action", choices=["list", "optimize", "export"])
+    s_pn.add_argument("--batch-id", default="")
+    s_pn.add_argument("--board", default=None)
+    s_pn.add_argument("--pins-per-day", type=int, default=0)
+    s_pn.add_argument("--start-date", default="")
+    s_pn.add_argument("--chunk-size", type=int, default=200)
+    s_pn.add_argument("--angle", default="")
+    s_pn.add_argument("-o", "--out", type=Path, default=None)
 
     return ap
 
@@ -155,6 +172,29 @@ def main(argv: list[str] | None = None) -> int:
         pairs = [(s["name"], Path(s["path"])) for s in scanned]
         out_dir = args.output or src
         run_meta_batch(pairs, out_dir, model=args.model, hint=args.hint, log=print)
+        return 0
+
+    if args.cmd == "pinterest":
+        if args.action == "list":
+            for b in pin_list_batches():
+                print(f"{b['id']} | {b['source_label']} | {b['selected_count']}/{b['total_count']} selected | board={b['board_name'] or '-'}")
+            return 0
+        if not args.batch_id:
+            print("--batch-id is required for optimize/export", file=sys.stderr)
+            return 2
+        if args.action == "optimize":
+            res = optimize_batch_with_gemini(args.batch_id, angle_hint=args.angle)
+            print(f"Optimized {res['optimized_count']} items (model={res.get('model')})")
+            return 0
+        if args.pins_per_day > 0:
+            apply_drip_schedule(args.batch_id, start_date=args.start_date, pins_per_day=args.pins_per_day)
+        exported = export_batch_csv(args.batch_id, board_name=args.board, chunk_size=args.chunk_size, record_history=True)
+        out_dir = (args.out or Path.cwd()).resolve()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for fe in exported["files"]:
+            target = out_dir / fe["filename"]
+            target.write_bytes(("\ufeff" + fe["content"]).encode("utf-8"))
+            print(f"Saved {target} ({fe['row_count']} rows)")
         return 0
 
     return 1

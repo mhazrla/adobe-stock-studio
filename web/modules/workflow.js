@@ -20,6 +20,7 @@ const STAGE_META = [
   { id: "intake", num: "03", name: "Google Flow Intake", desc: "Point to folder with generated media" },
   { id: "process", num: "04", name: "Media Processing", desc: "Upscale (4K/80MP) or Trace2EPS (16MP)" },
   { id: "metadata", num: "05", name: "Metadata & CSV", desc: "AI SEO, checkboxes & CSV export" },
+  { id: "pinterest", num: "06", name: "Pinterest Promote", desc: "Scan live portfolio via Extension & export Pinterest CSV" },
 ];
 
 let appCtx = null;
@@ -128,6 +129,7 @@ function renderView() {
                   <option value="intake">03. Google Flow Media Intake</option>
                   <option value="process">04. Media Processing</option>
                   <option value="metadata">05. Metadata &amp; CSV</option>
+                  <option value="pinterest">06. Pinterest Promote</option>
                 </select>
               </div>
             </div>
@@ -433,6 +435,31 @@ function renderStageBody(wf, stageId) {
     `;
   }
 
+  if (stageId === "pinterest") {
+    const done = (wf.stages && wf.stages.pinterest) === "done";
+    return `
+      <div class="row-between">
+        <div>
+          <h3 class="card-title">Stage 06: Promote Published Assets to Pinterest</h3>
+          <p class="page-sub">Once your approved assets are live on Adobe Stock (or any of the 8 supported microstock platforms), open your portfolio in Chrome, click Scan &amp; Send to Studio in the extension, then run Gemini SEO + Auto Drip Schedule in the Pinterest tab.</p>
+        </div>
+        <div class="row">
+          <button type="button" class="btn btn-primary" id="wfOpenPinterestBtn">Open Pinterest Workspace</button>
+          <button type="button" class="btn ${done ? "btn-sm" : "btn-teal"}" id="wfTogglePinDoneBtn">
+            ${done ? "Reopen Stage 06" : "Mark Stage 06 Done"}
+          </button>
+        </div>
+      </div>
+      <div class="stack" style="gap:8px; padding:12px; background:var(--surface-2); border-radius:var(--r-md); border:1px solid var(--border);">
+        <div class="muted" style="font-size:0.84rem;">
+          1. Load the companion Chrome extension from the <span class="mono">extension/</span> folder inside Studio.<br>
+          2. Open your live portfolio page (Adobe Stock, Dreamstime, Shutterstock, 123RF, Depositphotos, Canva, Freepik, or Vecteezy).<br>
+          3. Click <strong>Scan current page</strong> and then <strong>Send to Studio</strong> to optimize pins and schedule 200-row Pinterest Business CSV uploads.
+        </div>
+      </div>
+    `;
+  }
+
   // Stage 05: Metadata & Deliverables
   return `
     <div class="row-between">
@@ -726,5 +753,30 @@ function wireWorkspaceEvents() {
     const jid = (wf.context && (wf.context.meta_job_id || wf.context.process_job_id)) || "";
     const job = getJobs().find((j) => j.id === jid);
     if (job) jobFolderBtn.addEventListener("click", () => openFolderInExplorer(job.output_dir));
+  }
+
+  const openPinBtn = rootEl.querySelector("#wfOpenPinterestBtn");
+  if (openPinBtn && appCtx) {
+    openPinBtn.addEventListener("click", () => appCtx.navigate("pinterest"));
+  }
+
+  const togglePinDoneBtn = rootEl.querySelector("#wfTogglePinDoneBtn");
+  if (togglePinDoneBtn) {
+    togglePinDoneBtn.addEventListener("click", async () => {
+      const currentlyDone = (wf.stages && wf.stages.pinterest) === "done";
+      const nextState = currentlyDone ? "active" : "done";
+      try {
+        const res = await api(`/api/workflows/${encodeURIComponent(wf.id)}`, {
+          method: "PUT",
+          body: { current_stage: "pinterest", stages: { pinterest: nextState } },
+        });
+        const idx = workflows.findIndex((w) => w.id === wf.id);
+        if (idx >= 0) workflows[idx] = res.workflow;
+        toast(nextState === "done" ? "Stage 06 marked done" : "Stage 06 reopened", "ok");
+        renderView();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
   }
 }

@@ -79,6 +79,10 @@ def default_settings() -> dict:
         "suffix_image": "Single isolated subject, plain solid background, no text, no watermark.",
         "suffix_video": "Smooth natural motion, no text, no watermark, no logos.",
         "suffix_vector": "Flat clean vector shapes, limited palette, crisp edges, isolated on plain white background, no gradients, no text.",
+        "pinterest_default_board": "",
+        "adobe_contributor_id": "",
+        "adobe_contributor_username": "",
+        "pinterest_pins_per_day": 5,
     }
 
 
