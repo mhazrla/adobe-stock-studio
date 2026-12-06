@@ -204,15 +204,26 @@ def list_keys(masked: bool = True, keys_file: Path | None = None) -> list[dict]:
     return out
 
 
-def add_key(label: str, raw_key: str, enabled: bool = True, keys_file: Path | None = None) -> dict:
+def _auto_label(existing: list[dict], preferred: str = "") -> str:
+    clean = str(preferred or "").strip()
+    if clean:
+        return clean
+    used = {str(k.get("label", "")).strip().lower() for k in existing}
+    idx = len(existing) + 1
+    while f"key {idx}" in used:
+        idx += 1
+    return f"Key {idx}"
+
+
+def add_key(label: str = "", raw_key: str = "", enabled: bool = True, keys_file: Path | None = None) -> dict:
     clean_key = str(raw_key or "").strip()
     if not clean_key:
         raise ValueError("API key cannot be empty.")
-    clean_label = str(label or "").strip() or "Gemini Key"
     with _CONFIG_LOCK:
         data = _load_keys_data(keys_file)
         if any(str(k.get("key", "")).strip() == clean_key for k in data["keys"]):
             raise ValueError("This API key is already saved in the pool.")
+        clean_label = _auto_label(data["keys"], label)
         entry = {
             "id": f"k_{uuid.uuid4().hex[:8]}",
             "label": clean_label,
@@ -229,6 +240,97 @@ def add_key(label: str, raw_key: str, enabled: bool = True, keys_file: Path | No
             "priority": entry["priority"],
             "masked": mask_key(clean_key),
         }
+
+
+def parse_bulk_keys_text(text: str) -> list[tuple[str, str]]:
+    """Parse multiline/comma-separated bulk Gemini keys with optional per-line labels."""
+    import re
+
+    parsed: list[tuple[str, str]] = []
+    for raw_line in str(text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        # Handle comma-separated multiple raw keys on one line (e.g. "AIza..., AIza...")
+        if "," in line and all(part.strip().startswith("AIza") for part in line.split(",") if part.strip()):
+            for part in line.split(","):
+                tok = part.strip()
+                if tok:
+                    parsed.append(("", tok))
+            continue
+        # Handle "Optional Label: KEY", "Label = KEY", "Label | KEY", or "Label, KEY"
+        m = re.match(r"^\s*([^:=|,]+?)\s*[:=|,]\s*(\S+)\s*$", line)
+        if m:
+            left, right = m.group(1).strip(), m.group(2).strip()
+            parsed.append((left, right))
+        else:
+            parsed.append(("", line))
+    return parsed
+
+
+def add_keys_bulk(
+    items_or_text: str | list,
+    *,
+    enabled: bool = True,
+    keys_file: Path | None = None,
+) -> dict:
+    """Bulk-import Gemini API keys with optional labels, skipping empty or duplicate keys."""
+    if isinstance(items_or_text, str):
+        pairs = parse_bulk_keys_text(items_or_text)
+    elif isinstance(items_or_text, list):
+        pairs = []
+        for item in items_or_text:
+            if isinstance(item, str):
+                pairs.extend(parse_bulk_keys_text(item))
+            elif isinstance(item, dict):
+                pairs.append((str(item.get("label") or "").strip(), str(item.get("key") or "").strip()))
+    else:
+        raise ValueError("Bulk keys payload must be text or a list.")
+
+    if not pairs:
+        raise ValueError("No API keys found to import.")
+
+    added: list[dict] = []
+    skipped: list[dict] = []
+    with _CONFIG_LOCK:
+        data = _load_keys_data(keys_file)
+        existing_secrets = {str(k.get("key", "")).strip() for k in data["keys"] if str(k.get("key", "")).strip()}
+
+        for raw_label, raw_key in pairs:
+            clean_key = str(raw_key or "").strip()
+            if not clean_key:
+                skipped.append({"masked": "", "reason": "Empty key"})
+                continue
+            if clean_key in existing_secrets:
+                skipped.append({"masked": mask_key(clean_key), "reason": "Duplicate key"})
+                continue
+            clean_label = _auto_label(data["keys"], raw_label)
+            entry = {
+                "id": f"k_{uuid.uuid4().hex[:8]}",
+                "label": clean_label,
+                "key": clean_key,
+                "enabled": bool(enabled),
+                "priority": len(data["keys"]) + 1,
+            }
+            data["keys"].append(entry)
+            existing_secrets.add(clean_key)
+            added.append({
+                "id": entry["id"],
+                "label": entry["label"],
+                "enabled": entry["enabled"],
+                "priority": entry["priority"],
+                "masked": mask_key(clean_key),
+            })
+
+        if added:
+            _save_keys_data(data, keys_file)
+
+    return {
+        "added": added,
+        "added_count": len(added),
+        "skipped": skipped,
+        "skipped_count": len(skipped),
+    }
 
 
 def update_key(

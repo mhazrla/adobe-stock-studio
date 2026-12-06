@@ -166,6 +166,28 @@ class TestGeminiPool(unittest.TestCase):
         self.assertTrue(by_id[k1["id"]]["ok"])
         self.assertFalse(by_id[k2["id"]]["ok"])
 
+    def test_optional_label_and_bulk_import(self) -> None:
+        k_auto = config.add_key("", "AUTO_LABEL_KEY_1111", keys_file=self.keys_file)
+        self.assertEqual(k_auto["label"], "Key 1")
+
+        bulk_text = "\n".join([
+            "# comment line",
+            "AUTO_LABEL_KEY_1111",
+            "PLAIN_KEY_TWO_2222",
+            "Team Key: LABELED_KEY_THREE_3333",
+            "Batch 4, COMMA_KEY_FOUR_4444",
+            "AIzaCOMMA_ONE_55555555, AIzaCOMMA_TWO_66666666",
+            "PLAIN_KEY_TWO_2222",
+        ])
+        res = config.add_keys_bulk(bulk_text, enabled=True, keys_file=self.keys_file)
+        self.assertEqual(res["added_count"], 5)
+        self.assertEqual(res["skipped_count"], 2)
+        self.assertNotIn("LABELED_KEY_THREE_3333", json.dumps(res))
+        labels = [k["label"] for k in res["added"]]
+        self.assertIn("Team Key", labels)
+        self.assertIn("Batch 4", labels)
+        self.assertIn("Key 2", labels)
+
 
 if __name__ == "__main__":
     unittest.main()

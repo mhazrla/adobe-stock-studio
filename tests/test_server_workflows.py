@@ -75,13 +75,28 @@ class TestServerAndWorkflows(unittest.TestCase):
         self.assertEqual(h["keys_total"], 0)
 
         raw_secret = "AIzaSyTEST_SECRET_VALUE_987654"
-        r_add = self.client.post("/api/keys", json={"label": "Test Key", "key": raw_secret})
+        r_add = self.client.post("/api/keys", json={"label": "", "key": raw_secret})
         self.assertEqual(r_add.status_code, 201)
+        self.assertEqual(r_add.get_json()["key"]["label"], "Key 1")
         self.assertNotIn(raw_secret, r_add.get_data(as_text=True))
+
+        bulk_sec1 = "AIzaSyTEST_BULK_1111111111"
+        bulk_sec2 = "AIzaSyTEST_BULK_2222222222"
+        r_bulk = self.client.post(
+            "/api/keys/bulk",
+            json={"text": f"{raw_secret}\n{bulk_sec1}\nSecondary: {bulk_sec2}", "enabled": True},
+        )
+        self.assertEqual(r_bulk.status_code, 201)
+        bulk_data = r_bulk.get_json()
+        self.assertEqual(bulk_data["added_count"], 2)
+        self.assertEqual(bulk_data["skipped_count"], 1)
+        self.assertNotIn(bulk_sec1, r_bulk.get_data(as_text=True))
+        self.assertNotIn(bulk_sec2, r_bulk.get_data(as_text=True))
 
         r_list = self.client.get("/api/keys")
         self.assertEqual(r_list.status_code, 200)
         self.assertNotIn(raw_secret, r_list.get_data(as_text=True))
+        self.assertEqual(len(r_list.get_json()["keys"]), 3)
         kid = r_list.get_json()["keys"][0]["id"]
 
         r_del = self.client.delete(f"/api/keys/{kid}")

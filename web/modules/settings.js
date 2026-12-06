@@ -9,6 +9,7 @@ let keysList = [];
 let settingsData = {};
 let modelSuggestions = [];
 let busyTest = false;
+let keyAddMode = "single";
 
 export function mountSettings(el, ctx) {
   rootEl = el;
@@ -61,20 +62,45 @@ function renderView() {
           </div>
         </div>
 
-        <form id="addKeyForm" class="grid-3" style="margin-bottom: var(--sp-4); align-items: end;" autocomplete="off">
-          <div class="field">
-            <label for="newKeyLabel">Key Label</label>
-            <input id="newKeyLabel" type="text" placeholder="e.g. Primary Account Key" required>
+        <div class="row-between" style="margin-bottom: var(--sp-3);">
+          <div class="seg" role="group" aria-label="Add key mode">
+            <button type="button" class="${keyAddMode === "single" ? "active" : ""}" data-key-add-mode="single">Single Key</button>
+            <button type="button" class="${keyAddMode === "bulk" ? "active" : ""}" data-key-add-mode="bulk">Bulk Add</button>
           </div>
-          <div class="field">
-            <label for="newKeySecret">Gemini API Key</label>
-            <input id="newKeySecret" type="password" placeholder="AIza..." autocomplete="new-password" required>
-          </div>
-          <div class="row" style="justify-content: flex-start;">
-            <label class="check-row"><input id="newKeyEnabled" type="checkbox" checked> Enabled</label>
-            <button type="submit" class="btn btn-primary" id="addKeySubmitBtn">Add Key</button>
-          </div>
-        </form>
+          <span class="muted" style="font-size:0.8rem;">Label is optional (blank labels auto-name as Key N).</span>
+        </div>
+
+        ${
+          keyAddMode === "bulk"
+            ? `
+              <form id="bulkKeyForm" class="stack" style="margin-bottom: var(--sp-4);" autocomplete="off">
+                <div class="field">
+                  <label for="bulkKeysInput">Paste Multiple Gemini API Keys (one per line, optional "Label: key")</label>
+                  <textarea id="bulkKeysInput" class="mono" rows="5" placeholder="AIzaSy...\nBackup Key: AIzaSy...\nAccount 3, AIzaSy..." required></textarea>
+                </div>
+                <div class="row-between">
+                  <label class="check-row"><input id="bulkKeysEnabled" type="checkbox" checked> Enable imported keys</label>
+                  <button type="submit" class="btn btn-primary" id="bulkKeySubmitBtn">Add Keys in Bulk</button>
+                </div>
+              </form>
+            `
+            : `
+              <form id="addKeyForm" class="grid-3" style="margin-bottom: var(--sp-4); align-items: end;" autocomplete="off">
+                <div class="field">
+                  <label for="newKeyLabel">Key Label (optional)</label>
+                  <input id="newKeyLabel" type="text" placeholder="Optional (auto-named Key N)">
+                </div>
+                <div class="field">
+                  <label for="newKeySecret">Gemini API Key</label>
+                  <input id="newKeySecret" type="password" placeholder="AIza..." autocomplete="new-password" required>
+                </div>
+                <div class="row" style="justify-content: flex-start;">
+                  <label class="check-row"><input id="newKeyEnabled" type="checkbox" checked> Enabled</label>
+                  <button type="submit" class="btn btn-primary" id="addKeySubmitBtn">Add Key</button>
+                </div>
+              </form>
+            `
+        }
 
         ${renderKeysTable()}
       </section>
@@ -226,6 +252,13 @@ function wireEvents() {
     });
   });
 
+  rootEl.querySelectorAll("[data-key-add-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      keyAddMode = btn.dataset.keyAddMode === "bulk" ? "bulk" : "single";
+      renderView();
+    });
+  });
+
   const addForm = rootEl.querySelector("#addKeyForm");
   if (addForm) {
     addForm.addEventListener("submit", async (e) => {
@@ -244,6 +277,41 @@ function wireEvents() {
         labelEl.value = "";
         keysList = res.keys || [];
         toast("API key added to pool", "ok");
+        renderView();
+        if (appCtx) await appCtx.refreshHealth();
+      } catch (err) {
+        toast(err.message, "error");
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+  }
+
+  const bulkForm = rootEl.querySelector("#bulkKeyForm");
+  if (bulkForm) {
+    bulkForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const textEl = rootEl.querySelector("#bulkKeysInput");
+      const enabledEl = rootEl.querySelector("#bulkKeysEnabled");
+      const submitBtn = rootEl.querySelector("#bulkKeySubmitBtn");
+      const rawText = textEl.value.trim();
+      if (!rawText) {
+        toast("Paste at least one Gemini API key", "error");
+        return;
+      }
+      submitBtn.disabled = true;
+      try {
+        const res = await api("/api/keys/bulk", {
+          method: "POST",
+          body: { text: rawText, enabled: enabledEl.checked },
+        });
+        textEl.value = "";
+        keysList = res.keys || [];
+        const msg =
+          res.skipped_count > 0
+            ? `Added ${res.added_count} key(s), skipped ${res.skipped_count} duplicate/empty`
+            : `Added ${res.added_count} key(s) to pool`;
+        toast(msg, res.added_count > 0 ? "ok" : "info");
         renderView();
         if (appCtx) await appCtx.refreshHealth();
       } catch (err) {

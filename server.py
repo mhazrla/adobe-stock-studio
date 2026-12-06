@@ -19,6 +19,7 @@ from studio import APP_NAME, APP_VERSION, BASE_DIR, JOBS_DIR
 from studio.config import (
     MODEL_SUGGESTIONS,
     add_key,
+    add_keys_bulk,
     delete_key,
     find_inkscape,
     list_keys,
@@ -210,6 +211,17 @@ def create_app(*, jobs_dir: Path | None = None) -> Flask:
         try:
             created = add_key(str(data.get("label") or ""), str(data.get("key") or ""), enabled=bool(data.get("enabled", True)))
             return jsonify({"key": created, "keys": get_pool_status()}), 201
+        except Exception as exc:  # noqa: BLE001
+            return _err(str(exc), 400)
+
+    @app.post("/api/keys/bulk")
+    def api_add_keys_bulk():
+        data = request.get_json(silent=True) or {}
+        payload = data.get("keys") if "keys" in data else data.get("text", "")
+        try:
+            res = add_keys_bulk(payload, enabled=bool(data.get("enabled", True)))
+            status_code = 201 if res["added_count"] > 0 else 200
+            return jsonify({**res, "keys": get_pool_status()}), status_code
         except Exception as exc:  # noqa: BLE001
             return _err(str(exc), 400)
 
