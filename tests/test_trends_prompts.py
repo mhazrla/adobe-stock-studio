@@ -1,0 +1,160 @@
+"""Unit tests for Trend Research and Prompt Studio modules."""
+from __future__ import annotations
+
+import datetime as dt
+import io
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+from studio import prompts, trends
+
+
+class TestTrendsAndPrompts(unittest.TestCase):
+    def setUp(self) -> None:
+        self._td = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._td.name)
+        self._p1 = mock.patch.object(trends, "TRENDS_HISTORY_FILE", self.tmp / "trends_history.json")
+        self._p2 = mock.patch.object(prompts, "STYLES_FILE", self.tmp / "custom_styles.json")
+        self._p3 = mock.patch.object(prompts, "HISTORY_FILE", self.tmp / "prompt_history.json")
+        self._p1.start()
+        self._p2.start()
+        self._p3.start()
+
+    def tearDown(self) -> None:
+        self._p3.stop()
+        self._p2.stop()
+        self._p1.stop()
+        self._td.cleanup()
+
+    def test_seasonal_and_public_signals(self) -> None:
+        ctx = trends.seasonal_context(dt.date(2026, 8, 15))
+        self.assertIn("September", ctx)
+        self.assertIn("October", ctx)
+        self.assertIn("November", ctx)
+
+        ok_sig = trends.collect_public_signals(
+            seed="eco packaging",
+            asset_type="vector",
+            fetcher=lambda _url: json.dumps(["q", ["eco packaging icon", "sustainable box vector"]]),
+        )
+        self.assertTrue(ok_sig["live_ok"])
+        self.assertEqual(ok_sig["source"], "google-suggest+gemini")
+        self.assertEqual(len(ok_sig["suggestions"]), 2)
+
+        def boom(_url):
+            raise OSError("offline")
+
+        fb_sig = trends.collect_public_signals(seed="solar", asset_type="video", fetcher=boom)
+        self.assertFalse(fb_sig["live_ok"])
+        self.assertEqual(fb_sig["source"], "gemini-seasonal-fallback")
+
+    def test_research_trends_and_check_niche(self) -> None:
+        fake_trends = {
+            "trends": [
+                {
+                    "niche_title": "Minimal Solar Energy Icons",
+                    "theme_keyword": "minimal solar icons",
+                    "recommended_asset": "vector",
+                    "demand_score": 120,
+                    "competition_level": "Low",
+                    "opportunity_score": 88,
+                    "buyer_use_case": "Clean energy web apps",
+                    "visual_angle": "Flat two-tone cutout silhouettes",
+                    "top_keywords": ["Solar Panel", "Green Energy", "Eco Icon"],
+                    "suggested_style_hint": "Flat Vector Trace-Ready",
+                }
+            ]
+        }
+        with mock.patch.object(trends, "call_gemini_json", return_value=(fake_trends, {"model": "gemini-test", "key_label": "K1"})):
+            sess = trends.research_trends(
+                asset_type="vector",
+                horizon="micro_niche",
+                seed="solar",
+                manual_keywords="clean energy\nsmart grid",
+                count=5,
+                fetcher=lambda _u: json.dumps(["q", ["solar vector"]]),
+            )
+        self.assertEqual(len(sess["trends"]), 1)
+        self.assertEqual(sess["trends"][0]["demand_score"], 100)
+        self.assertEqual(sess["trends"][0]["top_keywords"], ["solar panel", "green energy", "eco icon"])
+        self.assertEqual(len(trends.get_trends_history()), 1)
+
+        with self.assertRaises(ValueError):
+            trends.check_niche("   ")
+
+        fake_check = {
+            "query": "solar icons",
+            "opportunity_score": 82,
+            "demand_level": "High",
+            "saturation_risk": "Low",
+            "why_buyers_search": "Sustainability reports and dashboards",
+            "underserved_angles": ["Isometric home battery", "Monoline grid meter"],
+            "recommended_keywords": ["solar", "renewable", "battery"],
+            "avoid_cliches": ["Glowing blue earth"],
+            "recommended_asset": "vector",
+        }
+        with mock.patch.object(trends, "call_gemini_json", return_value=(fake_check, {"model": "gemini-test", "key_label": "K1"})):
+            res = trends.check_niche("solar icons", asset_type="vector", fetcher=lambda _u: "")
+        self.assertEqual(res["opportunity_score"], 82)
+        self.assertEqual(res["recommended_asset"], "vector")
+
+    def test_prompt_composition_styles_generation_and_export(self) -> None:
+        self.assertEqual(prompts.compose_prompt("Flat vector of [SUBJECT].", "solar panel."), "Flat vector of solar panel.")
+        self.assertEqual(
+            prompts.final_prompt("Flat vector of [SUBJECT]", "wind turbine", "plain white background"),
+            "Flat vector of wind turbine. plain white background",
+        )
+
+        created = prompts.save_custom_style("My Flat", "Crisp geometric ink style", asset_type="vector")
+        self.assertIn("[SUBJECT]", created["description"])
+        self.assertTrue(any(s["id"] == created["id"] for s in prompts.list_all_styles()))
+        self.assertTrue(prompts.delete_custom_style(created["id"]))
+        self.assertFalse(prompts.delete_custom_style("missing"))
+
+        fake_items = {
+            "items": [
+                {"subject": "rooftop solar panel", "action": "static", "camera": "front", "lighting": "flat", "negative": "text"},
+                {"subject": "rooftop solar panel", "action": "dup", "camera": "front", "lighting": "flat", "negative": "text"},
+                {"subject": "compact home battery", "action": "static", "camera": "front", "lighting": "flat", "negative": "text"},
+                {"subject": "electric bike charger", "action": "static", "camera": "front", "lighting": "flat", "negative": "text"},
+                {"subject": "smart energy meter", "action": "static", "camera": "front", "lighting": "flat", "negative": "text"},
+            ]
+        }
+        with mock.patch.object(prompts, "call_gemini_json", return_value=(fake_items, {"model": "gemini-test", "key_label": "K1"})):
+            batch = prompts.generate_prompts(
+                theme="green home",
+                count=4,
+                asset_type="vector",
+                style_id="vecpreset:flat-adobe-icon",
+                structured=True,
+            )
+        self.assertEqual(batch["count"], 4)
+        self.assertEqual(len(prompts.list_prompt_history()), 1)
+
+        # Plain text export
+        txt_exp = prompts.export_prompts(batch["items"], fmt="txt", merge_n=0)
+        self.assertEqual(txt_exp["part_count"], 1)
+        self.assertEqual(len(txt_exp["files"][0]["content"].splitlines()), 4)
+
+        # Chunked JSON export (merge_n=2 -> 2 parts of 2)
+        for fmt in ("json_clean", "json_minimal", "json_strings", "json_scene"):
+            exp = prompts.export_prompts(batch["items"], fmt=fmt, merge_n=2)
+            self.assertEqual(exp["part_count"], 2)
+            self.assertEqual(exp["files"][0]["count"], 2)
+            parsed = json.loads(exp["files"][0]["content"])
+            self.assertEqual(len(parsed), 2)
+
+        raw_zip = prompts.export_prompts_zip_bytes(batch["items"], fmt="json_clean", merge_n=2)
+        with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zf:
+            names = sorted(zf.namelist())
+            self.assertEqual(names, ["flow_prompts_part_01.json", "flow_prompts_part_02.json"])
+
+        self.assertTrue(prompts.delete_prompt_history(batch["id"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

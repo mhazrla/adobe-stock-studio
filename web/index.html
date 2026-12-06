@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Adobe Stock Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Studio navigation">
+      <div>
+        <div class="brand-block">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <rect x="3" y="3" width="8" height="8" rx="1.5"/>
+              <rect x="13" y="3" width="8" height="8" rx="1.5"/>
+              <rect x="3" y="13" width="8" height="8" rx="1.5"/>
+              <path d="M13 17h8M17 13v8"/>
+            </svg>
+          </div>
+          <div>
+            <h1 class="brand-title">Adobe Stock Studio</h1>
+            <div class="brand-sub">Unified Stock Pipeline</div>
+          </div>
+        </div>
+
+        <nav class="nav-list" id="mainNav">
+          <button type="button" class="nav-btn active" data-view="workflow">
+            <svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h6v6H4zM14 6h6v6h-6zM9 15h6v6H9zM7 12v3h5M17 12v3h-5"/></svg>
+            <span>Workflow Pipeline</span>
+          </button>
+          <button type="button" class="nav-btn" data-view="trends">
+            <svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg>
+            <span>Trend Research</span>
+          </button>
+          <button type="button" class="nav-btn" data-view="prompts">
+            <svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h12M4 18h8"/></svg>
+            <span>Prompt Studio</span>
+          </button>
+          <button type="button" class="nav-btn" data-view="upscaler">
+            <svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+            <span>Upscaler</span>
+          </button>
+          <button type="button" class="nav-btn" data-view="vector">
+            <svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 14H4L12 3z"/><circle cx="12" cy="14" r="2"/></svg>
+            <span>Vector (Trace2EPS)</span>
+          </button>
+          <button type="button" class="nav-btn" data-view="metadata">
+            <svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 12l-8 8-9-9V4h7l10 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg>
+            <span>Metadata &amp; CSV</span>
+          </button>
+          <button type="button" class="nav-btn" data-view="settings">
+            <svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>Settings &amp; API Keys</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="sidebar-foot">
+        <div class="status-pills" id="envStatus">
+          <div class="env-row"><span>Gemini Keys</span><span class="env-val" id="envKeys"><span class="dot"></span><span>...</span></span></div>
+          <div class="env-row"><span>FFmpeg</span><span class="env-val" id="envFfmpeg"><span class="dot"></span><span>...</span></span></div>
+          <div class="env-row"><span>Inkscape</span><span class="env-val" id="envInkscape"><span class="dot"></span><span>...</span></span></div>
+          <div class="env-row"><span>Python</span><span class="env-val" id="envPython">...</span></div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Toggle navigation menu">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+          </button>
+          <div>
+            <h2 class="page-title" id="topbarTitle">Workflow Pipeline</h2>
+            <p class="page-sub" id="topbarSub">Start end-to-end from Trend Research or jump directly into any production stage</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="btn btn-sm" id="themeToggleBtn" aria-label="Switch Light or Dark theme">
+            <span id="themeToggleLabel">Light Theme</span>
+          </button>
+          <button type="button" class="btn btn-sm" id="openJobsBtn">Background Jobs (<span id="topJobsCount">0</span>)</button>
+        </div>
+      </header>
+
+      <main class="main-content" id="mainContent">
+        <section class="view-panel active" id="view-workflow" aria-label="Workflow Pipeline"></section>
+        <section class="view-panel" id="view-trends" aria-label="Trend Research"></section>
+        <section class="view-panel" id="view-prompts" aria-label="Prompt Studio"></section>
+        <section class="view-panel" id="view-upscaler" aria-label="Upscaler"></section>
+        <section class="view-panel" id="view-vector" aria-label="Vector Trace2EPS"></section>
+        <section class="view-panel" id="view-metadata" aria-label="Metadata and CSV"></section>
+        <section class="view-panel" id="view-settings" aria-label="Settings and API Keys"></section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Global Persistent Background Job Bar -->
+  <div class="job-bar" id="jobBar" role="region" aria-label="Background jobs bar">
+    <div class="row" style="min-width:0; flex:1;">
+      <span class="badge" id="jobBarBadge">Idle</span>
+      <span id="jobBarText" class="muted" style="font-size:0.86rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">No active background jobs</span>
+    </div>
+    <div class="row">
+      <div class="job-progress-track" aria-hidden="true"><div class="job-progress-fill" id="jobBarFill"></div></div>
+      <span class="mono muted" id="jobBarPct" style="font-size:0.8rem;">0%</span>
+      <button type="button" class="btn btn-sm" id="jobBarDrawerBtn">View All</button>
+    </div>
+  </div>
+
+  <!-- Background Jobs Drawer -->
+  <div class="drawer-backdrop" id="jobsDrawerBackdrop" hidden>
+    <div class="job-drawer" role="dialog" aria-modal="true" aria-labelledby="jobsDrawerTitle">
+      <div class="row-between">
+        <h3 id="jobsDrawerTitle" class="card-title">Background Jobs</h3>
+        <div class="row">
+          <button type="button" class="btn btn-sm" id="jobsRefreshBtn">Refresh</button>
+          <button type="button" class="btn btn-sm" id="jobsCloseBtn" aria-label="Close jobs drawer">Close</button>
+        </div>
+      </div>
+      <div id="jobsDrawerList" class="stack"></div>
+    </div>
+  </div>
+
+  <div class="toast-area" id="toastArea" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

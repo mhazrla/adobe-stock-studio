@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+gemini_key.txt
+gemini_keys.json
+gemini_model.txt
+data/
+jobs/
+*.egg-info/
+.pytest_cache/
+*.tmp
+*.zip

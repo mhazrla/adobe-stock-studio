@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adobe-stock-studio"
+version = "1.0.0"
+description = "Unified local studio for Adobe Stock trends, prompt batches, image/video upscaling, vector tracing, and metadata"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "Flask>=3.0,<4",
+    "waitress>=3.0",
+    "Pillow>=10.0",
+    "vtracer",
+    "numpy",
+    "scipy",
+    "cairosvg",
+]
+
+[project.scripts]
+stock-studio = "cli:main"
+stock-studio-web = "server:main"
+
+[tool.setuptools]
+packages = ["studio"]
+py-modules = ["server", "cli"]
