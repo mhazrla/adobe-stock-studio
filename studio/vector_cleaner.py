@@ -61,32 +61,143 @@ def _dist(a, b):
 
 
 def parse_subpaths(d: str, dx: float, dy: float):
-    toks = re.findall(r"[MCLZmclz]|-?\d*\.?\d+(?:e-?\d+)?", d)
+    toks = re.findall(r"[MmLlHhVvCcSsQqTtZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", d)
     subs, cur, i, cmd = [], None, 0, None
-    pt = lambda a, b: (float(a) + dx, float(b) + dy)
+    cx = cy = sx = sy = 0.0
+    last_c2 = None
+    last_q1 = None
+    pt = lambda x, y: (x + dx, y + dy)
+
     while i < len(toks):
         t = toks[i]
-        if t in "MCLZmclz":
-            cmd = t.upper()
+        if t in "MmLlHhVvCcSsQqTtZz":
+            cmd = t
             i += 1
-            if cmd == "Z":
+            if cmd in ("Z", "z"):
+                cx, cy = sx, sy
                 if cur:
                     cur[2] = True
                     subs.append(cur)
                     cur = None
+                last_c2 = None
+                last_q1 = None
                 continue
-        if cmd == "M":
+            continue
+
+        if cmd is None:
+            i += 1
+            continue
+
+        is_rel = cmd.islower()
+        ucmd = cmd.upper()
+
+        if ucmd == "M":
+            x, y = float(toks[i]), float(toks[i + 1])
+            i += 2
+            # Per SVG spec, an initial 'm' at start of path acts as absolute 'M'.
+            if is_rel and (subs or cur is not None):
+                nx, ny = cx + x, cy + y
+            else:
+                nx, ny = x, y
             if cur:
                 subs.append(cur)
-            cur = [pt(toks[i], toks[i + 1]), [], False]
+            cx, cy = nx, ny
+            sx, sy = nx, ny
+            cur = [pt(cx, cy), [], False]
+            last_c2 = None
+            last_q1 = None
+            cmd = "l" if is_rel else "L"
+        elif ucmd == "L":
+            if cur is None:
+                cur = [pt(cx, cy), [], False]
+            x, y = float(toks[i]), float(toks[i + 1])
             i += 2
-            cmd = "L"
-        elif cmd == "C":
-            cur[1].append(("C", pt(toks[i], toks[i + 1]), pt(toks[i + 2], toks[i + 3]), pt(toks[i + 4], toks[i + 5])))
+            nx, ny = (cx + x, cy + y) if is_rel else (x, y)
+            cx, cy = nx, ny
+            cur[1].append(("L", pt(cx, cy)))
+            last_c2 = None
+            last_q1 = None
+        elif ucmd == "H":
+            if cur is None:
+                cur = [pt(cx, cy), [], False]
+            x = float(toks[i])
+            i += 1
+            cx = (cx + x) if is_rel else x
+            cur[1].append(("L", pt(cx, cy)))
+            last_c2 = None
+            last_q1 = None
+        elif ucmd == "V":
+            if cur is None:
+                cur = [pt(cx, cy), [], False]
+            y = float(toks[i])
+            i += 1
+            cy = (cy + y) if is_rel else y
+            cur[1].append(("L", pt(cx, cy)))
+            last_c2 = None
+            last_q1 = None
+        elif ucmd == "C":
+            if cur is None:
+                cur = [pt(cx, cy), [], False]
+            x1, y1 = float(toks[i]), float(toks[i + 1])
+            x2, y2 = float(toks[i + 2]), float(toks[i + 3])
+            x, y = float(toks[i + 4]), float(toks[i + 5])
             i += 6
-        elif cmd == "L":
-            cur[1].append(("L", pt(toks[i], toks[i + 1])))
+            if is_rel:
+                c1x, c1y = cx + x1, cy + y1
+                c2x, c2y = cx + x2, cy + y2
+                nx, ny = cx + x, cy + y
+            else:
+                c1x, c1y, c2x, c2y, nx, ny = x1, y1, x2, y2, x, y
+            cur[1].append(("C", pt(c1x, c1y), pt(c2x, c2y), pt(nx, ny)))
+            last_c2 = (c2x, c2y)
+            last_q1 = None
+            cx, cy = nx, ny
+        elif ucmd == "S":
+            if cur is None:
+                cur = [pt(cx, cy), [], False]
+            x2, y2 = float(toks[i]), float(toks[i + 1])
+            x, y = float(toks[i + 2]), float(toks[i + 3])
+            i += 4
+            c1x, c1y = (2 * cx - last_c2[0], 2 * cy - last_c2[1]) if last_c2 is not None else (cx, cy)
+            if is_rel:
+                c2x, c2y = cx + x2, cy + y2
+                nx, ny = cx + x, cy + y
+            else:
+                c2x, c2y, nx, ny = x2, y2, x, y
+            cur[1].append(("C", pt(c1x, c1y), pt(c2x, c2y), pt(nx, ny)))
+            last_c2 = (c2x, c2y)
+            last_q1 = None
+            cx, cy = nx, ny
+        elif ucmd == "Q":
+            if cur is None:
+                cur = [pt(cx, cy), [], False]
+            qx, qy = float(toks[i]), float(toks[i + 1])
+            x, y = float(toks[i + 2]), float(toks[i + 3])
+            i += 4
+            if is_rel:
+                qx, qy = cx + qx, cy + qy
+                nx, ny = cx + x, cy + y
+            else:
+                nx, ny = x, y
+            c1x, c1y = cx + (2.0 / 3.0) * (qx - cx), cy + (2.0 / 3.0) * (qy - cy)
+            c2x, c2y = nx + (2.0 / 3.0) * (qx - nx), ny + (2.0 / 3.0) * (qy - ny)
+            cur[1].append(("C", pt(c1x, c1y), pt(c2x, c2y), pt(nx, ny)))
+            last_q1 = (qx, qy)
+            last_c2 = None
+            cx, cy = nx, ny
+        elif ucmd == "T":
+            if cur is None:
+                cur = [pt(cx, cy), [], False]
+            x, y = float(toks[i]), float(toks[i + 1])
             i += 2
+            nx, ny = (cx + x, cy + y) if is_rel else (x, y)
+            qx, qy = (2 * cx - last_q1[0], 2 * cy - last_q1[1]) if last_q1 is not None else (cx, cy)
+            c1x, c1y = cx + (2.0 / 3.0) * (qx - cx), cy + (2.0 / 3.0) * (qy - cy)
+            c2x, c2y = nx + (2.0 / 3.0) * (qx - nx), ny + (2.0 / 3.0) * (qy - ny)
+            cur[1].append(("C", pt(c1x, c1y), pt(c2x, c2y), pt(nx, ny)))
+            last_q1 = (qx, qy)
+            last_c2 = None
+            cx, cy = nx, ny
         else:
             i += 1
     if cur:

@@ -125,8 +125,52 @@ class TestUpscalerAndVector(unittest.TestCase):
         self.assertEqual(res["status"], "ok", f"Isolated vector worker failed: {res}")
         self.assertTrue(Path(spec["svg"]).is_file())
         self.assertTrue(Path(spec["eps"]).is_file())
+        self.assertTrue(Path(spec["jpg"]).is_file())
         self.assertGreaterEqual(res["artboard_mp"], 15.9)
         self.assertTrue(vector.check_eps(Path(spec["eps"]))["valid"])
+
+        # Visual fidelity sanity check: center must be teal ellipse, mid-ring must be coral rectangle
+        with Image.open(spec["jpg"]) as prev:
+            pw, ph = prev.size
+            cx_px = prev.getpixel((pw // 2, ph // 2))
+            ring_px = prev.getpixel((int(pw * 0.24), ph // 2))
+            self.assertGreater(cx_px[1], cx_px[0] + 40, f"Center pixel not teal: {cx_px}")
+            self.assertGreater(cx_px[2], cx_px[0] + 40, f"Center pixel not teal: {cx_px}")
+            self.assertGreater(ring_px[0], ring_px[1] + 50, f"Ring pixel not coral: {ring_px}")
+
+    def test_cleaner_parses_relative_and_shorthand_svg_paths(self) -> None:
+        from studio import vector_cleaner
+        import vtracer
+
+        d_rel = "M93,40c2.42-.03,4.83-.05,7.25-.06h10v20l-17.25,0z"
+        subs = vector_cleaner.parse_subpaths(d_rel, 0.0, 0.0)
+        self.assertEqual(len(subs), 1)
+        start, segs, closed = subs[0]
+        self.assertTrue(closed)
+        self.assertEqual(start, (93.0, 40.0))
+        pts = [start] + [p for sg in segs for p in sg[1:]]
+        for x, y in pts:
+            self.assertTrue(90.0 <= x <= 115.0, f"Unexpected collapsed x coordinate {x} in {pts}")
+            self.assertTrue(38.0 <= y <= 62.0, f"Unexpected collapsed y coordinate {y} in {pts}")
+
+        # Verify cleaner also preserves geometry on VTracer 1.0 optimize=1 relative SVG output
+        src = _make_sample_png(self.tmp / "rel_test.png", (160, 160), rgba=False)
+        raw_svg = self.tmp / "raw_rel.svg"
+        clean_svg = self.tmp / "clean_rel.svg"
+        cfg = vtracer.Config(clustering="color-cluster", hierarchical="cutout", mode="spline", optimize=1)
+        vtracer.convert_file(str(src), str(raw_svg), config=cfg)
+        vector_cleaner.clean_svg(raw_svg, clean_svg, log=lambda *_: None)
+        cleaned_subs = [
+            pt
+            for m in vector_cleaner._PATH.finditer(clean_svg.read_text(encoding="utf-8"))
+            for pt in vector_cleaner.parse_subpaths(dict(vector_cleaner._ATTR.findall(m.group(1))).get("d", ""), 0.0, 0.0)
+        ]
+        self.assertGreaterEqual(len(cleaned_subs), 2)
+        all_coords = [c for sub in cleaned_subs for c in [sub[0]] + [sg[-1] for sg in sub[1]]]
+        xs = [p[0] for p in all_coords]
+        ys = [p[1] for p in all_coords]
+        self.assertGreater(max(xs), 100.0)
+        self.assertGreater(max(ys), 100.0)
 
 
 if __name__ == "__main__":

@@ -213,6 +213,7 @@ def run_vtracer(png: Path, svg: Path, opts: dict, factor: float = 1.0) -> None:
             max_iterations=10,
             splice_threshold=splice,
             path_precision=precision,
+            optimize=0,
         )
         vtracer.convert_file(str(png), str(svg), config=cfg)
     else:
