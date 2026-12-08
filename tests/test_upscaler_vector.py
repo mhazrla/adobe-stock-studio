@@ -117,6 +117,7 @@ class TestUpscalerAndVector(unittest.TestCase):
             "svg": str(out_dir / "svg" / "flat_logo.svg"),
             "eps": str(out_dir / "eps" / "flat_logo.eps"),
             "jpg": str(out_dir / "jpg" / "flat_logo.jpg"),
+            "web_thumb": str(out_dir / "web_thumbs" / "flat_logo.jpg"),
             "opts": vector.resolve_vector_opts({"preview": True}, preset_id="adobe_flat"),
         }
         res = vector.run_vector_item_isolated(spec, timeout=180)
@@ -126,17 +127,28 @@ class TestUpscalerAndVector(unittest.TestCase):
         self.assertTrue(Path(spec["svg"]).is_file())
         self.assertTrue(Path(spec["eps"]).is_file())
         self.assertTrue(Path(spec["jpg"]).is_file())
+        self.assertTrue(Path(spec["web_thumb"]).is_file())
         self.assertGreaterEqual(res["artboard_mp"], 15.9)
+        self.assertGreaterEqual(res["jpg_mp"], 15.9)
         self.assertTrue(vector.check_eps(Path(spec["eps"]))["valid"])
+        pf = res.get("preflight") or {}
+        self.assertTrue(pf.get("ready"), f"Preflight failed unexpectedly: {pf}")
+        self.assertFalse(pf.get("has_raster"))
+        self.assertTrue(all(pf.get("checks", {}).values()))
 
-        # Visual fidelity sanity check: center must be teal ellipse, mid-ring must be coral rectangle
+        # Visual fidelity & resolution sanity check: full-res >= 15 MP Adobe Stock JPG + <= 1600px web thumb
         with Image.open(spec["jpg"]) as prev:
             pw, ph = prev.size
+            self.assertGreaterEqual(pw * ph, 15_000_000)
             cx_px = prev.getpixel((pw // 2, ph // 2))
             ring_px = prev.getpixel((int(pw * 0.24), ph // 2))
             self.assertGreater(cx_px[1], cx_px[0] + 40, f"Center pixel not teal: {cx_px}")
             self.assertGreater(cx_px[2], cx_px[0] + 40, f"Center pixel not teal: {cx_px}")
             self.assertGreater(ring_px[0], ring_px[1] + 50, f"Ring pixel not coral: {ring_px}")
+
+        with Image.open(spec["web_thumb"]) as wt:
+            tw, th = wt.size
+            self.assertLessEqual(max(tw, th), 1600)
 
     def test_cleaner_parses_relative_and_shorthand_svg_paths(self) -> None:
         from studio import vector_cleaner
@@ -171,6 +183,73 @@ class TestUpscalerAndVector(unittest.TestCase):
         ys = [p[1] for p in all_coords]
         self.assertGreater(max(xs), 100.0)
         self.assertGreater(max(ys), 100.0)
+
+
+    def test_adobe_preflight_checks_and_raster_blocking(self) -> None:
+        jpg_big = _make_sample_png(self.tmp / "big_dummy.jpg", (5000, 3200), rgba=False)
+        jpg_small = _make_sample_png(self.tmp / "small_dummy.jpg", (800, 600), rgba=False)
+
+        # Clean vector + >=15 MP artboard + >=15 MP JPG -> Adobe Ready
+        ok_pf = vector.check_adobe_preflight(
+            svg_info={"paths": 4, "has_image": False},
+            eps_info={"valid": True, "raster": False, "kb": 120},
+            artboard=(4000, 4000),
+            jpg_path=jpg_big,
+            preview_expected=True,
+        )
+        self.assertTrue(ok_pf["ready"])
+        self.assertFalse(ok_pf["has_raster"])
+        self.assertTrue(ok_pf["checks"]["no_svg_raster"])
+        self.assertTrue(ok_pf["checks"]["no_eps_raster"])
+        self.assertTrue(ok_pf["checks"]["artboard_min_15mp"])
+        self.assertTrue(ok_pf["checks"]["jpg_min_15mp"])
+
+        # Preview disabled but artboard >=15 MP -> still ready with jpg_min_15mp=None
+        eps_only_pf = vector.check_adobe_preflight(
+            svg_info={"paths": 4, "has_image": False},
+            eps_info={"valid": True, "raster": False, "kb": 120},
+            artboard=(5000, 3200),
+            jpg_path=None,
+            preview_expected=False,
+        )
+        self.assertTrue(eps_only_pf["ready"])
+        self.assertIsNone(eps_only_pf["checks"]["jpg_min_15mp"])
+
+        # Cairo prolog helper definitions must not trigger false-positive raster detection
+        prolog_only_eps = self.tmp / "clean_cairo.eps"
+        prolog_only_eps.write_bytes(
+            b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 100 100\n"
+            b"%%BeginProlog\n/cairo_image { image } def\n/cairo_imagemask { imagemask } def\n%%EndProlog\n"
+            b"%%Page: 1 1\n0 0 100 100 re f\nshowpage\n%%EOF\n"
+        )
+        clean_ev = vector.check_eps(prolog_only_eps)
+        self.assertTrue(clean_ev["valid"])
+        self.assertFalse(clean_ev["raster"])
+
+        # Raster token detection after prolog in EPS + preflight blocking
+        bad_eps = self.tmp / "raster_embedded.eps"
+        bad_eps.write_bytes(
+            b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 100 100\n"
+            b"%%BeginProlog\n%%EndProlog\ncairo_image\n"
+        )
+        ev = vector.check_eps(bad_eps)
+        self.assertTrue(ev["valid"])
+        self.assertTrue(ev["raster"])
+
+        raster_pf = vector.check_adobe_preflight(
+            svg_info={"paths": 1, "has_image": True},
+            eps_info=ev,
+            artboard=(2000, 2000),
+            jpg_path=jpg_small,
+            preview_expected=True,
+        )
+        self.assertFalse(raster_pf["ready"])
+        self.assertTrue(raster_pf["has_raster"])
+        self.assertFalse(raster_pf["checks"]["no_svg_raster"])
+        self.assertFalse(raster_pf["checks"]["no_eps_raster"])
+        self.assertFalse(raster_pf["checks"]["artboard_min_15mp"])
+        self.assertFalse(raster_pf["checks"]["jpg_min_15mp"])
+        self.assertGreaterEqual(len(raster_pf["issues"]), 4)
 
 
 if __name__ == "__main__":

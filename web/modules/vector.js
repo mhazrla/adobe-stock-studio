@@ -70,6 +70,20 @@ function applyPreset(id) {
   opts = { ...p };
 }
 
+function renderPreflightBadge(pf) {
+  if (!pf) return "";
+  if (pf.ready) {
+    return `<div style="margin-top:4px;"><span class="badge ok" title="Pure vector (no raster), artboard >= 15 MP, JPG >= 15 MP">Adobe Ready</span></div>`;
+  }
+  const cls = pf.has_raster ? "bad" : "warn";
+  const label = pf.has_raster ? "Raster Blocked" : "Needs Fix";
+  const issues = Array.isArray(pf.issues) && pf.issues.length ? pf.issues.join("; ") : "";
+  return `<div style="margin-top:4px;">
+    <span class="badge ${cls}" title="${esc(issues)}">${label}</span>
+    ${issues ? `<div class="muted" style="font-size:0.72rem; margin-top:3px;">${esc(issues)}</div>` : ""}
+  </div>`;
+}
+
 function renderView() {
   const models = (appCtx && appCtx.health && appCtx.health.model_suggestions) || [];
   const activeCount = inputMode === "upload" ? stagedFiles.length : folderScanned.filter((x) => x.selected).length;
@@ -191,7 +205,7 @@ function renderView() {
               </div>
               <label class="check-row"><input id="vcClean" type="checkbox" ${opts.clean !== false ? "checked" : ""}> Run SVG Cleaner (remove speckles/micro-paths)</label>
               <label class="check-row"><input id="vcSmooth" type="checkbox" ${opts.smooth !== false ? "checked" : ""}> Smooth borders and curve junctions</label>
-              <label class="check-row"><input id="vcPreview" type="checkbox" ${opts.preview !== false ? "checked" : ""}> Render crisp JPG preview alongside EPS</label>
+              <label class="check-row"><input id="vcPreview" type="checkbox" ${opts.preview !== false ? "checked" : ""}> Render full-res Adobe Stock JPG preview alongside EPS</label>
             </div>
           </details>
 
@@ -379,11 +393,14 @@ function renderResultsInner() {
                      (it) => `
                    <tr>
                      <td class="mono">${esc(it.name)}</td>
-                     <td><span class="badge ${statusBadgeClass(it.status)}">${esc(it.status)}</span></td>
+                     <td>
+                       <span class="badge ${statusBadgeClass(it.status)}">${esc(it.status)}</span>
+                       ${renderPreflightBadge(it.preflight)}
+                     </td>
                      <td class="mono" style="font-size:0.78rem;">
                        ${
                          it.status === "ok"
-                           ? `${it.artboard ? `${it.artboard[0]}x${it.artboard[1]} (${it.artboard_mp} MP)` : "-"} | ${it.paths ?? "-"} paths | ${it.eps_kb ?? "-"} KB`
+                           ? `${it.artboard ? `${it.artboard[0]}x${it.artboard[1]} (${it.artboard_mp} MP)` : "-"} | ${it.paths ?? "-"} paths | ${it.eps_kb ?? "-"} KB${it.jpg_mp ? ` | JPG ${it.jpg_mp} MP` : ""}`
                            : esc(it.error || "-")
                        }
                        ${it.warnings && it.warnings.length ? `<div class="badge warn" style="margin-top:4px;">${esc(it.warnings.join("; "))}</div>` : ""}
@@ -393,6 +410,7 @@ function renderResultsInner() {
                        <div class="row">
                          ${it.status === "ok" && it.stem ? `<button type="button" class="btn btn-sm" data-vc-compare="${esc(it.stem)}">Compare</button>` : ""}
                          ${it.status === "ok" && it.stem ? `<a class="btn btn-sm" href="/api/jobs/${encodeURIComponent(job.id)}/file/eps/${encodeURIComponent(it.stem + ".eps")}?download=1">EPS</a>` : ""}
+                         ${it.status === "ok" && it.stem && it.jpg_path ? `<a class="btn btn-sm" href="/api/jobs/${encodeURIComponent(job.id)}/file/jpg/${encodeURIComponent(it.stem + ".jpg")}?download=1">JPG</a>` : ""}
                          ${it.status === "ok" && it.stem ? `<a class="btn btn-sm" href="/api/jobs/${encodeURIComponent(job.id)}/file/svg/${encodeURIComponent(it.stem + ".svg")}?download=1">SVG</a>` : ""}
                        </div>
                      </td>

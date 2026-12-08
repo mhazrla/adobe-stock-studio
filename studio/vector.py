@@ -16,6 +16,7 @@ from . import BASE_DIR
 from .config import find_inkscape
 
 IMG_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+ADOBE_VECTOR_MIN_PIXELS = 15_000_000
 
 VECTOR_PRESETS: dict[str, dict] = {
     "adobe_flat": {
@@ -303,32 +304,50 @@ def svg_to_eps_cairo(svg: Path, eps: Path) -> None:
     _fix_cairo_bbox(svg, eps)
 
 
-def make_preview_jpg(exe: str | None, svg: Path, jpg: Path, size: tuple[int, int], quality: int = 95) -> str:
+def make_preview_jpg(
+    exe: str | None,
+    svg: Path,
+    jpg: Path,
+    size: tuple[int, int],
+    quality: int = 95,
+    *,
+    thumb_jpg: Path | None = None,
+    thumb_max: int = 1600,
+) -> str:
     from PIL import Image
 
     png = jpg.with_suffix(".tmp.png")
     jpg.parent.mkdir(parents=True, exist_ok=True)
     ok = False
-    if exe:
-        cmd = [
-            exe, str(svg), "--export-type=png", f"--export-filename={png}",
-            f"--export-width={size[0]}", f"--export-height={size[1]}",
-            "--export-background=white", "--export-background-opacity=1",
-        ]
-        for attempt in range(3):
-            with _InkLock():
-                res = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-            if res.returncode == 0 and png.is_file():
-                ok = True
-                break
-            time.sleep(1.5 * (attempt + 1))
-    if not ok:
-        import cairosvg
+    try:
+        if exe:
+            base_cmd = [
+                exe, str(svg), "--export-type=png", f"--export-filename={png}",
+                f"--export-width={size[0]}", f"--export-height={size[1]}",
+                "--export-background=white", "--export-background-opacity=1",
+            ]
+            for attempt in range(3):
+                cmd = base_cmd + (["--export-png-antialias=3"] if attempt == 0 else [])
+                with _InkLock():
+                    res = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+                if res.returncode == 0 and png.is_file():
+                    ok = True
+                    break
+                time.sleep(1.5 * (attempt + 1))
+        if not ok:
+            import cairosvg
 
-        cairosvg.svg2png(url=str(svg), write_to=str(png), output_width=size[0], output_height=size[1], background_color="white")
-    with Image.open(png) as im:
-        im.convert("RGB").save(jpg, "JPEG", quality=quality, optimize=True, subsampling=0)
-    png.unlink(missing_ok=True)
+            cairosvg.svg2png(url=str(svg), write_to=str(png), output_width=size[0], output_height=size[1], background_color="white")
+        with Image.open(png) as im:
+            rgb = im.convert("RGB")
+            rgb.save(jpg, "JPEG", quality=quality, optimize=True, subsampling=0)
+            if thumb_jpg is not None:
+                thumb_jpg.parent.mkdir(parents=True, exist_ok=True)
+                thumb = rgb.copy()
+                thumb.thumbnail((thumb_max, thumb_max), Image.Resampling.LANCZOS)
+                thumb.save(thumb_jpg, "JPEG", quality=88, optimize=True)
+    finally:
+        png.unlink(missing_ok=True)
     return f"{size[0]}x{size[1]}"
 
 
@@ -341,8 +360,77 @@ def check_eps(eps: Path) -> dict:
     data = eps.read_bytes()
     head = data[:4096]
     ok_head = head.startswith(b"%!PS-Adobe") and b"%%BoundingBox" in head
-    raster = any(t in data for t in (b"ASCII85Decode", b"DCTDecode", b"%%BeginBinary", b"colorimage"))
+    body = re.sub(rb"%%BeginProlog\b.*?%%EndProlog", b"", data, flags=re.S)
+    raster_tokens = (
+        b"ASCII85Decode",
+        b"DCTDecode",
+        b"%%BeginBinary",
+        b"colorimage",
+        b"imagemask",
+        b"/ImageType",
+        b"cairo_image",
+        b"cairo_imagemask",
+    )
+    raster = any(t in body for t in raster_tokens)
     return {"valid": ok_head, "raster": raster, "kb": len(data) // 1024}
+
+
+def check_adobe_preflight(
+    *,
+    svg_info: dict,
+    eps_info: dict,
+    artboard: tuple[int, int] | list[int] | None,
+    jpg_path: Path | None = None,
+    preview_expected: bool = True,
+) -> dict:
+    """Validate Adobe Stock vector submission requirements (pure vector + >= 15 MP artboard & JPG)."""
+    no_svg_raster = not bool(svg_info.get("has_image"))
+    no_eps_raster = bool(eps_info.get("valid")) and not bool(eps_info.get("raster"))
+
+    art_px = 0
+    if artboard and len(artboard) >= 2 and int(artboard[0]) > 0 and int(artboard[1]) > 0:
+        art_px = int(artboard[0]) * int(artboard[1])
+    artboard_min_15mp = art_px >= ADOBE_VECTOR_MIN_PIXELS
+
+    jpg_px = 0
+    if jpg_path and Path(jpg_path).is_file():
+        try:
+            from PIL import Image
+
+            with Image.open(jpg_path) as im:
+                jw, jh = im.size
+            jpg_px = int(jw) * int(jh)
+        except Exception:
+            jpg_px = 0
+
+    jpg_min_15mp: bool | None = None if not preview_expected else (jpg_px >= ADOBE_VECTOR_MIN_PIXELS)
+
+    issues: list[str] = []
+    if not no_svg_raster:
+        issues.append("SVG contains embedded <image> bitmap")
+    if not eps_info.get("valid"):
+        issues.append("Invalid EPS header or BoundingBox")
+    elif eps_info.get("raster"):
+        issues.append("EPS contains embedded raster/bitmap data")
+    if not artboard_min_15mp:
+        issues.append(f"Artboard is {art_px / 1e6:.1f} MP (Adobe Stock requires >= 15.0 MP)")
+    if preview_expected and not jpg_min_15mp:
+        if jpg_px <= 0:
+            issues.append("JPG preview missing (Adobe Stock requires >= 15.0 MP)")
+        else:
+            issues.append(f"JPG preview is {jpg_px / 1e6:.1f} MP (Adobe Stock requires >= 15.0 MP)")
+
+    return {
+        "ready": len(issues) == 0,
+        "has_raster": (not no_svg_raster) or bool(eps_info.get("raster")),
+        "checks": {
+            "no_svg_raster": no_svg_raster,
+            "no_eps_raster": no_eps_raster,
+            "artboard_min_15mp": artboard_min_15mp,
+            "jpg_min_15mp": jpg_min_15mp,
+        },
+        "issues": issues,
+    }
 
 
 def process_one(job: dict) -> dict:
@@ -406,8 +494,6 @@ def process_one(job: dict) -> dict:
 
         sv = check_svg(out_svg)
         res["paths"] = sv["paths"]
-        if sv["has_image"]:
-            res["warnings"].append("SVG contains embedded <image> bitmap")
 
         engine = opts.get("engine", "auto")
         exe = opts.get("inkscape_path") or find_inkscape()
@@ -428,15 +514,23 @@ def process_one(job: dict) -> dict:
 
         if opts.get("preview", True) and art_size:
             try:
-                # Render max 1400px on long side for fast crisp preview & Gemini upload while keeping aspect ratio.
                 pw, ph = art_size
-                preview_max = 1600
-                if max(pw, ph) > preview_max:
-                    ratio = preview_max / max(pw, ph)
-                    pw, ph = max(2, round(pw * ratio)), max(2, round(ph * ratio))
-                make_preview_jpg(exe, out_svg, out_jpg, (pw, ph), int(opts.get("preview_quality", 95)))
+                out_thumb = Path(job["web_thumb"]) if job.get("web_thumb") else None
+                make_preview_jpg(
+                    exe,
+                    out_svg,
+                    out_jpg,
+                    (pw, ph),
+                    int(opts.get("preview_quality", 95)),
+                    thumb_jpg=out_thumb,
+                    thumb_max=1600,
+                )
                 res["jpg"] = str(out_jpg)
-                res["notes"].append(f"JPG preview {pw}x{ph}")
+                res["jpg_size"] = [pw, ph]
+                res["jpg_mp"] = round((pw * ph) / 1e6, 2)
+                if out_thumb and out_thumb.is_file():
+                    res["web_thumb"] = str(out_thumb)
+                res["notes"].append(f"JPG preview {pw}x{ph} ({res['jpg_mp']:.1f} MP)")
             except Exception as exc:  # noqa: BLE001
                 res["warnings"].append(f"Preview JPG failed: {exc}")
 
@@ -444,8 +538,27 @@ def process_one(job: dict) -> dict:
         res["eps_kb"] = ev["kb"]
         if not ev["valid"]:
             raise RuntimeError("Invalid EPS file (missing %!PS-Adobe header or BoundingBox).")
-        if ev["raster"]:
-            res["warnings"].append("EPS appears to contain raster bitmap data")
+
+        preflight = check_adobe_preflight(
+            svg_info=sv,
+            eps_info=ev,
+            artboard=art_size,
+            jpg_path=(out_jpg if res.get("jpg") else None),
+            preview_expected=bool(opts.get("preview", True)),
+        )
+        res["preflight"] = preflight
+        if preflight["has_raster"]:
+            msg = "Adobe Stock Pre-Flight failed: " + "; ".join(preflight["issues"])
+            res["status"] = "error"
+            res["error"] = msg
+            res["notes"].append(msg)
+        elif not preflight["ready"]:
+            for iss in preflight["issues"]:
+                if iss not in res["warnings"] and not (
+                    iss.startswith("JPG preview missing")
+                    and any(w.startswith("Preview JPG failed:") for w in res["warnings"])
+                ):
+                    res["warnings"].append(iss)
     except Exception as exc:  # noqa: BLE001
         res["status"] = "error"
         res["error"] = str(exc)
@@ -500,7 +613,8 @@ def run_vector_batch(
     eps_dir = out_dir / "eps"
     jpg_dir = out_dir / "jpg"
     orig_dir = out_dir / "source_thumbs"
-    for d in (svg_dir, eps_dir, jpg_dir, orig_dir):
+    web_thumb_dir = out_dir / "web_thumbs"
+    for d in (svg_dir, eps_dir, jpg_dir, orig_dir, web_thumb_dir):
         d.mkdir(parents=True, exist_ok=True)
 
     resolved_opts = resolve_vector_opts(opts, preset_id=str(opts.get("preset_id") or "adobe_flat"))
@@ -530,10 +644,15 @@ def run_vector_batch(
             "svg": str(out_svg),
             "eps": str(out_eps),
             "jpg": str(out_jpg),
+            "web_thumb": str(web_thumb_dir / f"{stem}.jpg"),
             "opts": resolved_opts,
         }
         res = run_vector_item_isolated(spec)
         if res.get("status") == "ok":
+            pf = res.get("preflight") or {}
+            pf_note = "Adobe Ready" if pf.get("ready") else (
+                "Preflight issues: " + "; ".join(pf.get("issues") or []) if pf else "OK"
+            )
             job_manager.upsert_item(job_id, {
                 "name": display_name,
                 "stem": stem,
@@ -541,6 +660,9 @@ def run_vector_batch(
                 "output_path": str(out_eps),
                 "svg_path": str(out_svg),
                 "jpg_path": res.get("jpg") or "",
+                "jpg_size": res.get("jpg_size"),
+                "jpg_mp": res.get("jpg_mp"),
+                "web_thumb": res.get("web_thumb") or "",
                 "source_thumb": str(orig_dir / f"{stem}.jpg"),
                 "status": "ok",
                 "paths": res.get("paths"),
@@ -548,12 +670,13 @@ def run_vector_batch(
                 "artboard": res.get("artboard"),
                 "artboard_mp": res.get("artboard_mp"),
                 "engine": res.get("engine"),
+                "preflight": res.get("preflight"),
                 "warnings": res.get("warnings", []),
                 "sec": res.get("sec"),
             })
             job_manager.append_log(
                 job_id,
-                f"[{idx}/{total}] OK {display_name} -> {out_eps.name} ({res.get('eps_kb', '?')} KB, {res.get('engine')}, {res.get('sec')}s)",
+                f"[{idx}/{total}] OK {display_name} -> {out_eps.name} ({res.get('eps_kb', '?')} KB, {res.get('engine')}, {pf_note}, {res.get('sec')}s)",
             )
             succeeded.append((out_eps.name, out_eps))
         else:
@@ -561,6 +684,7 @@ def run_vector_batch(
                 "name": display_name,
                 "stem": stem,
                 "status": "error",
+                "preflight": res.get("preflight"),
                 "error": res.get("error") or "Vector conversion failed",
             })
             job_manager.append_log(job_id, f"[{idx}/{total}] FAILED {display_name}: {res.get('error')}")

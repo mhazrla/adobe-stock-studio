@@ -396,7 +396,7 @@ def create_app(*, jobs_dir: Path | None = None) -> Flask:
                     for p in sorted(out_dir.rglob("*")):
                         if not p.is_file():
                             continue
-                        if p.name in ("metadata_cache.json",) or p.parent.name == "source_thumbs":
+                        if p.name in ("metadata_cache.json",) or p.parent.name in ("source_thumbs", "web_thumbs"):
                             continue
                         zf.write(p, p.relative_to(out_dir))
                 meta_dir = _meta_dir_for_job(job)
@@ -813,7 +813,11 @@ def create_app(*, jobs_dir: Path | None = None) -> Flask:
         elif kind == "svg":
             target = (out_dir / "svg" / f"{safe_stem}.svg").resolve()
         else:
-            target = (out_dir / "jpg" / f"{safe_stem}.jpg").resolve()
+            web_thumb = (out_dir / "web_thumbs" / f"{safe_stem}.jpg").resolve()
+            if out_dir in web_thumb.parents and web_thumb.is_file():
+                target = web_thumb
+            else:
+                target = (out_dir / "jpg" / f"{safe_stem}.jpg").resolve()
         if out_dir not in target.parents or not target.is_file():
             return _err("Preview file not found.", 404)
         return send_file(target)

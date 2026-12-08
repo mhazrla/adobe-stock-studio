@@ -459,6 +459,7 @@ def vector_to_parts(path: Path, max_side: int = 1024) -> list[dict]:
     """Resolve visual preview image for an .eps or .svg asset so Gemini can inspect it."""
     stem = path.stem
     candidates = [
+        path.parent.parent / "web_thumbs" / f"{stem}.jpg",
         path.parent.parent / "jpg" / f"{stem}.jpg",
         path.with_suffix(".jpg"),
         path.with_suffix(".jpeg"),
