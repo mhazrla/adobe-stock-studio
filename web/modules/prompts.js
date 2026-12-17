@@ -10,6 +10,11 @@ let rootEl = null;
 let stylesList = [];
 let historyList = [];
 let activeMode = "video"; // video | image | vector
+let genTab = "new"; // new | expand
+let winTitle = "";
+let winKeywords = "";
+let winStrategy = "adjacent_series";
+let winNotes = "";
 let selectedStyleId = "";
 let styleTemplate = "";
 let themeText = "";
@@ -149,16 +154,44 @@ function renderView() {
             </div>
           </div>
 
+          <div class="seg" role="tablist" aria-label="Prompt generator mode" style="width:100%;">
+            <button type="button" role="tab" aria-selected="${genTab === "new"}" class="${genTab === "new" ? "active" : ""}" data-pr-gentab="new" style="flex:1;">New Batch</button>
+            <button type="button" role="tab" aria-selected="${genTab === "expand"}" class="${genTab === "expand" ? "active" : ""}" data-pr-gentab="expand" style="flex:1;">Expand Winner</button>
+          </div>
+
           <form id="promptGenForm" class="stack" style="gap: var(--sp-3);">
-            <div class="field">
-              <div class="row-between">
-                <label for="prTheme">Theme / Batch Subject</label>
-                <button type="button" class="btn btn-sm" id="prMagicBtn" ${busyMagic ? "disabled" : ""}>
-                  ${busyMagic ? '<span class="spinner"></span> Thinking...' : "Magic Idea"}
-                </button>
-              </div>
-              <input id="prTheme" type="text" value="${esc(themeText)}" placeholder="e.g. cozy autumn coffee rituals, minimal fintech icons" required>
-            </div>
+            ${
+              genTab === "new"
+                ? `<div class="field">
+                     <div class="row-between">
+                       <label for="prTheme">Theme / Batch Subject</label>
+                       <button type="button" class="btn btn-sm" id="prMagicBtn" ${busyMagic ? "disabled" : ""}>
+                         ${busyMagic ? '<span class="spinner"></span> Thinking...' : "Magic Idea"}
+                       </button>
+                     </div>
+                     <input id="prTheme" type="text" value="${esc(themeText)}" placeholder="e.g. cozy autumn coffee rituals, minimal fintech icons" required>
+                   </div>`
+                : `<div class="field">
+                     <label for="prWinTitle">Winning Asset Title / Concept</label>
+                     <input id="prWinTitle" type="text" value="${esc(winTitle)}" placeholder="e.g. Hanging paper wall calendar with colorful shapes" required>
+                   </div>
+                   <div class="field">
+                     <label for="prWinKeywords">Winning Keywords (optional)</label>
+                     <input id="prWinKeywords" type="text" value="${esc(winKeywords)}" placeholder="e.g. wall calendar, office planner, flat vector">
+                   </div>
+                   <div class="field">
+                     <label for="prWinStrategy">Expansion Strategy</label>
+                     <select id="prWinStrategy">
+                       <option value="adjacent_series"${winStrategy === "adjacent_series" ? " selected" : ""}>Adjacent Series (Same Buyer, Different Subjects)</option>
+                       <option value="use_case_angles"${winStrategy === "use_case_angles" ? " selected" : ""}>New Commercial Layouts &amp; Copy Space</option>
+                       <option value="seasonal_spin"${winStrategy === "seasonal_spin" ? " selected" : ""}>Seasonal &amp; Campaign Spins (1-3 Months Ahead)</option>
+                     </select>
+                   </div>
+                   <div class="field">
+                     <label for="prWinFile">Winning Asset Preview (optional image/video)</label>
+                     <input id="prWinFile" type="file" accept="image/*,video/*">
+                   </div>`
+            }
 
             <div class="grid-2">
               <div class="field">
@@ -225,10 +258,17 @@ function renderView() {
               </div>
             </details>
 
-            <div class="field">
-              <label for="prExtraContext">Extra Art Direction / Market Context (optional)</label>
-              <input id="prExtraContext" type="text" value="${esc(extraContext)}" placeholder="e.g. copy space on right, warm editorial palette">
-            </div>
+            ${
+              genTab === "new"
+                ? `<div class="field">
+                     <label for="prExtraContext">Extra Art Direction / Market Context (optional)</label>
+                     <input id="prExtraContext" type="text" value="${esc(extraContext)}" placeholder="e.g. copy space on right, warm editorial palette">
+                   </div>`
+                : `<div class="field">
+                     <label for="prWinNotes">Buyer Angle / Notes (optional)</label>
+                     <input id="prWinNotes" type="text" value="${esc(winNotes)}" placeholder="e.g. focus on corporate office planners with clean copy space">
+                   </div>`
+            }
 
             <div class="field">
               <label for="prSuffix">Prompt Suffix</label>
@@ -241,7 +281,13 @@ function renderView() {
             </label>
 
             <button type="submit" class="btn btn-primary" id="prGenerateBtn" ${busyGen ? "disabled" : ""}>
-              ${busyGen ? '<span class="spinner"></span> Generating Prompts...' : `Generate ${countVal} ${activeMode.toUpperCase()} Prompts`}
+              ${
+                busyGen
+                  ? '<span class="spinner"></span> Generating Prompts...'
+                  : genTab === "expand"
+                    ? `Expand Winner (${countVal} ${activeMode.toUpperCase()} Prompts)`
+                    : `Generate ${countVal} ${activeMode.toUpperCase()} Prompts`
+              }
             </button>
           </form>
         </aside>
@@ -410,7 +456,10 @@ function renderHistoryList() {
             .map(
               (b, idx) => `
             <tr>
-              <td><strong>${esc(b.theme)}</strong></td>
+              <td>
+                <strong>${esc(b.theme)}</strong>
+                ${b.mode === "expand_winner" ? ` <span class="badge teal" style="margin-left:4px;">Expand</span>` : ""}
+              </td>
               <td><span class="badge accent">${esc(b.type)}</span></td>
               <td>${esc(b.style || "-")}</td>
               <td class="mono">${b.count || (b.items || []).length}</td>
@@ -434,6 +483,14 @@ function renderHistoryList() {
 function syncFormInputs() {
   const t = rootEl.querySelector("#prTheme");
   if (t) themeText = t.value;
+  const wt = rootEl.querySelector("#prWinTitle");
+  if (wt) winTitle = wt.value;
+  const wk = rootEl.querySelector("#prWinKeywords");
+  if (wk) winKeywords = wk.value;
+  const ws = rootEl.querySelector("#prWinStrategy");
+  if (ws) winStrategy = ws.value;
+  const wn = rootEl.querySelector("#prWinNotes");
+  if (wn) winNotes = wn.value;
   const c = rootEl.querySelector("#prCount");
   if (c) countVal = Number(c.value || 10);
   const m = rootEl.querySelector("#prModel");
@@ -449,6 +506,14 @@ function syncFormInputs() {
 }
 
 function wireEvents() {
+  rootEl.querySelectorAll("[data-pr-gentab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      syncFormInputs();
+      genTab = btn.dataset.prGentab === "expand" ? "expand" : "new";
+      renderView();
+    });
+  });
+
   rootEl.querySelectorAll("[data-pr-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
       syncFormInputs();
@@ -574,28 +639,72 @@ function wireEvents() {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       syncFormInputs();
-      if (!themeText.trim()) {
+      if (genTab === "expand") {
+        if (!winTitle.trim()) {
+          toast("Winning asset title or concept is required", "error");
+          return;
+        }
+      } else if (!themeText.trim()) {
         toast("Theme is required", "error");
         return;
       }
+      const winFileEl = rootEl.querySelector("#prWinFile");
+      const winFile = winFileEl && winFileEl.files && winFileEl.files[0] ? winFileEl.files[0] : null;
       busyGen = true;
       errorMsg = "";
       renderView();
       try {
-        const batch = await api("/api/prompts/generate", {
-          method: "POST",
-          body: {
-            theme: themeText.trim(),
-            count: countVal,
-            type: activeMode,
-            style_id: selectedStyleId,
-            style_template: styleTemplate,
-            suffix: suffixText,
-            structured: structuredMode,
-            extra_context: extraContext,
-            model: modelVal || null,
-          },
-        });
+        let batch;
+        if (genTab === "expand") {
+          if (winFile) {
+            const fd = new FormData();
+            fd.append("file", winFile);
+            fd.append("winning_title", winTitle.trim());
+            fd.append("winning_keywords", winKeywords.trim());
+            fd.append("winning_notes", winNotes.trim());
+            fd.append("expansion_strategy", winStrategy);
+            fd.append("count", String(countVal));
+            fd.append("type", activeMode);
+            fd.append("style_id", selectedStyleId);
+            fd.append("style_template", styleTemplate);
+            fd.append("suffix", suffixText);
+            fd.append("structured", structuredMode ? "1" : "0");
+            if (modelVal) fd.append("model", modelVal);
+            batch = await apiForm("/api/prompts/expand-winner", fd);
+          } else {
+            batch = await api("/api/prompts/expand-winner", {
+              method: "POST",
+              body: {
+                winning_title: winTitle.trim(),
+                winning_keywords: winKeywords.trim(),
+                winning_notes: winNotes.trim(),
+                expansion_strategy: winStrategy,
+                count: countVal,
+                type: activeMode,
+                style_id: selectedStyleId,
+                style_template: styleTemplate,
+                suffix: suffixText,
+                structured: structuredMode,
+                model: modelVal || null,
+              },
+            });
+          }
+        } else {
+          batch = await api("/api/prompts/generate", {
+            method: "POST",
+            body: {
+              theme: themeText.trim(),
+              count: countVal,
+              type: activeMode,
+              style_id: selectedStyleId,
+              style_template: styleTemplate,
+              suffix: suffixText,
+              structured: structuredMode,
+              extra_context: extraContext,
+              model: modelVal || null,
+            },
+          });
+        }
         currentBatch = batch;
         if (structuredMode) exportFmt = "json_scene";
         await runExportPreview();
@@ -621,7 +730,12 @@ function wireEvents() {
             // Non-blocking workflow link update
           }
         }
-        toast(`Generated ${batch.count} prompts`, "ok");
+        toast(
+          genTab === "expand"
+            ? `Expanded winning asset into ${batch.count} follow-up prompts`
+            : `Generated ${batch.count} prompts`,
+          "ok",
+        );
       } catch (err) {
         errorMsg = err.message;
         toast(err.message, "error");

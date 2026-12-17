@@ -13,9 +13,30 @@ from pathlib import Path
 
 from . import DATA_DIR
 from .gemini_pool import call_gemini_json
+from .prompts import check_prompt_ip_risk
 
 TRENDS_HISTORY_FILE = DATA_DIR / "trends_history.json"
 _TREND_LOCK = threading.RLock()
+
+TREND_SYSTEM_INSTRUCTION = """You are an Adobe Stock commercial demand and buyer-conversion strategist. Your goal is to surface stock niches that real paying buyers actually license (download), not decorative vanity art.
+
+1. COMMERCIAL BUYER UTILITY FIRST:
+- Optimize for paying Adobe Stock buyers: marketing agencies, graphic designers, SaaS/app product teams, corporate presentation creators, e-commerce brands, packaging designers, and editorial publishers.
+- Ask before recommending any niche: "Who pays to license this asset and where do they place it (ad banner, pitch deck, UI icon, packaging, social ad, explainer video)?"
+
+2. REJECT UNSELLABLE "AI EYE CANDY":
+- Never suggest oversaturated, low-conversion AI cliches: fantasy dragons, cyberpunk neon portraits, glowing neon cyber brains, generic floating 3D globes, random cute animals with no commercial context, or generic abstract wallpapers.
+
+3. MICRO-NICHE 3-LAYER FORMULA:
+- Avoid broad million-result head terms ("coffee", "business", "cat", "nature").
+- Narrow every niche to: [Specific Industry / Commercial Event] + [Concrete Object or Action] + [Usable Design Format] (e.g. ESG sustainability report icons, eco packaging mockups with copy space, healthcare/fintech explainer vectors, clean hero-banner video loops with negative space).
+
+4. DESIGN-READY VISUAL ANGLE:
+- Every visual_angle MUST specify practical layout usability: explicit copy space (left/right/top) for headlines, pure white isolated cutout, consistent grid/stroke weight for icon packs, seamless loop for web/slide backgrounds, or authentic unposed commercial framing.
+
+5. HONEST OPPORTUNITY SCORING & ZERO IP:
+- Penalize opportunity_score for AI-saturated topics; reward niches with recurring B2B/marketing budgets and lower contributor saturation. Never claim real sales or download figures.
+- Zero brands, trademarks, logos, celebrities, real people, copyrighted characters, artist/studio names, or trademarked landmarks."""
 
 SEASONAL_MILESTONES = [
     (1, "New Year wellness, fitness reset, winter productivity, Q1 corporate planning"),
@@ -211,16 +232,21 @@ def research_trends(
         model=model,
         temperature=0.85,
         timeout=60,
+        system_instruction=TREND_SYSTEM_INSTRUCTION,
     )
     trends_out: list[dict] = []
-    for item in (raw.get("trends") or [])[:count]:
+    for item in raw.get("trends") or []:
+        niche_title = str(item.get("niche_title", "")).strip()
+        theme_kw = str(item.get("theme_keyword", "")).strip()
+        if check_prompt_ip_risk(f"{niche_title} {theme_kw}"):
+            continue
         rec_asset = str(item.get("recommended_asset", "image")).strip().lower()
         if rec_asset not in ("video", "image", "vector"):
             rec_asset = "video" if asset_type == "video" else ("vector" if asset_type == "vector" else "image")
         trends_out.append({
             "id": f"tr_{uuid.uuid4().hex[:8]}",
-            "niche_title": str(item.get("niche_title", "")).strip(),
-            "theme_keyword": str(item.get("theme_keyword", "")).strip(),
+            "niche_title": niche_title,
+            "theme_keyword": theme_kw,
             "recommended_asset": rec_asset,
             "demand_score": max(1, min(100, int(item.get("demand_score", 70)))),
             "competition_level": str(item.get("competition_level", "Medium")).strip(),
@@ -230,6 +256,9 @@ def research_trends(
             "top_keywords": [str(k).strip().lower() for k in (item.get("top_keywords") or []) if str(k).strip()][:8],
             "suggested_style_hint": str(item.get("suggested_style_hint", "")).strip(),
         })
+        if len(trends_out) >= count:
+            break
+    trends_out.sort(key=lambda x: (-x["opportunity_score"], -x["demand_score"]))
 
     session = {
         "id": f"ts_{uuid.uuid4().hex[:8]}",
@@ -273,6 +302,7 @@ def check_niche(
         model=model,
         temperature=0.65,
         timeout=45,
+        system_instruction=TREND_SYSTEM_INSTRUCTION,
     )
     return {
         "query": str(raw.get("query") or clean_q),

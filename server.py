@@ -62,6 +62,7 @@ from studio.prompts import (
     analyze_reference_style,
     delete_custom_style,
     delete_prompt_history,
+    expand_winning_asset,
     export_prompts,
     export_prompts_zip_bytes,
     generate_prompts,
@@ -507,6 +508,38 @@ def create_app(*, jobs_dir: Path | None = None) -> Flask:
                 structured=bool(data.get("structured", False)),
                 extra_context=str(data.get("extra_context") or ""),
                 model=data.get("model") or None,
+            )
+            return jsonify(batch)
+        except Exception as exc:  # noqa: BLE001
+            return _err(str(exc), 400)
+
+    @app.post("/api/prompts/expand-winner")
+    def api_prompt_expand_winner():
+        if request.content_type and "multipart/form-data" in request.content_type:
+            f = request.files.get("file")
+            ref = (f.filename or "winner.jpg", f.read()) if (f and f.filename) else None
+            src = request.form
+            suffix_val = src.get("suffix") if "suffix" in src else None
+            structured_val = str(src.get("structured", "")).lower() in ("1", "true", "yes")
+        else:
+            src = request.get_json(silent=True) or {}
+            ref = None
+            suffix_val = src.get("suffix")
+            structured_val = bool(src.get("structured", False))
+        try:
+            batch = expand_winning_asset(
+                winning_title=str(src.get("winning_title") or ""),
+                winning_keywords=str(src.get("winning_keywords") or ""),
+                winning_notes=str(src.get("winning_notes") or ""),
+                expansion_strategy=str(src.get("expansion_strategy") or "adjacent_series"),
+                count=int(src.get("count") or 12),
+                asset_type=str(src.get("type") or "image"),
+                style_id=str(src.get("style_id") or ""),
+                style_template=str(src.get("style_template") or ""),
+                suffix=suffix_val,
+                structured=structured_val,
+                model=src.get("model") or None,
+                reference_file=ref,
             )
             return jsonify(batch)
         except Exception as exc:  # noqa: BLE001

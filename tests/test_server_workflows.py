@@ -230,6 +230,29 @@ class TestServerAndWorkflows(unittest.TestCase):
         self.assertEqual(wf_final["stages"]["process"], "done")
         self.assertEqual(wf_final["stages"]["metadata"], "done")
 
+    def test_expand_winner_endpoint(self) -> None:
+        fake_resp = {
+            "items": [
+                {"subject": "weekly desk planner pad with geometric tabs"},
+                {"subject": "project milestone board for modern office"},
+            ]
+        }
+        with mock.patch.object(prompts, "call_gemini_json", return_value=(fake_resp, {"model": "gemini-test", "key_label": "K1"})):
+            r = self.client.post(
+                "/api/prompts/expand-winner",
+                json={
+                    "winning_title": "Hanging paper wall calendar with colorful shapes",
+                    "winning_keywords": "wall calendar, office planner",
+                    "expansion_strategy": "adjacent_series",
+                    "count": 2,
+                    "type": "vector",
+                },
+            )
+        self.assertEqual(r.status_code, 200)
+        data = r.get_json()
+        self.assertEqual(data["mode"], "expand_winner")
+        self.assertEqual(data["count"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

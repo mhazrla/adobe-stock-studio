@@ -56,6 +56,30 @@ class TestTrendsAndPrompts(unittest.TestCase):
         fake_trends = {
             "trends": [
                 {
+                    "niche_title": "Generic Coffee Banner",
+                    "theme_keyword": "coffee cup flat",
+                    "recommended_asset": "vector",
+                    "demand_score": 80,
+                    "competition_level": "High",
+                    "opportunity_score": 61,
+                    "buyer_use_case": "Cafe promo flyers",
+                    "visual_angle": "Isolated flat cup with right copy space",
+                    "top_keywords": ["coffee cup", "cafe promo"],
+                    "suggested_style_hint": "Flat Vector Trace-Ready",
+                },
+                {
+                    "niche_title": "Nike Sneaker Banner",
+                    "theme_keyword": "nike shoe promo",
+                    "recommended_asset": "image",
+                    "demand_score": 95,
+                    "competition_level": "Low",
+                    "opportunity_score": 99,
+                    "buyer_use_case": "Sneaker ad",
+                    "visual_angle": "Side profile",
+                    "top_keywords": ["nike", "sneaker"],
+                    "suggested_style_hint": "Clean Studio",
+                },
+                {
                     "niche_title": "Minimal Solar Energy Icons",
                     "theme_keyword": "minimal solar icons",
                     "recommended_asset": "vector",
@@ -66,10 +90,10 @@ class TestTrendsAndPrompts(unittest.TestCase):
                     "visual_angle": "Flat two-tone cutout silhouettes",
                     "top_keywords": ["Solar Panel", "Green Energy", "Eco Icon"],
                     "suggested_style_hint": "Flat Vector Trace-Ready",
-                }
+                },
             ]
         }
-        with mock.patch.object(trends, "call_gemini_json", return_value=(fake_trends, {"model": "gemini-test", "key_label": "K1"})):
+        with mock.patch.object(trends, "call_gemini_json", return_value=(fake_trends, {"model": "gemini-test", "key_label": "K1"})) as m_gem:
             sess = trends.research_trends(
                 asset_type="vector",
                 horizon="micro_niche",
@@ -78,7 +102,9 @@ class TestTrendsAndPrompts(unittest.TestCase):
                 count=5,
                 fetcher=lambda _u: json.dumps(["q", ["solar vector"]]),
             )
-        self.assertEqual(len(sess["trends"]), 1)
+        self.assertEqual(m_gem.call_args.kwargs.get("system_instruction"), trends.TREND_SYSTEM_INSTRUCTION)
+        self.assertEqual(len(sess["trends"]), 2)
+        self.assertEqual(sess["trends"][0]["niche_title"], "Minimal Solar Energy Icons")
         self.assertEqual(sess["trends"][0]["demand_score"], 100)
         self.assertEqual(sess["trends"][0]["top_keywords"], ["solar panel", "green energy", "eco icon"])
         self.assertEqual(len(trends.get_trends_history()), 1)
@@ -97,8 +123,9 @@ class TestTrendsAndPrompts(unittest.TestCase):
             "avoid_cliches": ["Glowing blue earth"],
             "recommended_asset": "vector",
         }
-        with mock.patch.object(trends, "call_gemini_json", return_value=(fake_check, {"model": "gemini-test", "key_label": "K1"})):
+        with mock.patch.object(trends, "call_gemini_json", return_value=(fake_check, {"model": "gemini-test", "key_label": "K1"})) as m_chk:
             res = trends.check_niche("solar icons", asset_type="vector", fetcher=lambda _u: "")
+        self.assertEqual(m_chk.call_args.kwargs.get("system_instruction"), trends.TREND_SYSTEM_INSTRUCTION)
         self.assertEqual(res["opportunity_score"], 82)
         self.assertEqual(res["recommended_asset"], "vector")
 
@@ -244,6 +271,45 @@ class TestTrendsAndPrompts(unittest.TestCase):
             batch2["items"][0]["subject"],
             "steam rising from glass french press in morning sunlight",
         )
+
+    def test_expand_winning_asset_avoids_original_and_ip(self) -> None:
+        with self.assertRaises(ValueError):
+            prompts.expand_winning_asset(winning_title="   ")
+
+        round1 = {
+            "items": [
+                {"subject": "minimalist flat wall calendar with pastel shapes"},
+                {"subject": "iPhone calendar widget on desk"},
+                {"subject": "weekly desk planner pad with geometric tabs"},
+                {"subject": "project milestone timeline board for office"},
+            ]
+        }
+        captured: list[dict] = []
+
+        def fake_gemini(parts, **kwargs):
+            captured.append({"parts": parts, "sys": kwargs.get("system_instruction")})
+            if len(captured) == 1:
+                return round1, {"model": "gemini-test", "key_label": "K1"}
+            return {"items": []}, {"model": "gemini-test", "key_label": "K1"}
+
+        with mock.patch.object(prompts, "call_gemini_json", side_effect=fake_gemini):
+            batch = prompts.expand_winning_asset(
+                winning_title="minimalist flat wall calendar with colorful shapes",
+                winning_keywords="wall calendar, office planner, flat vector",
+                expansion_strategy="adjacent_series",
+                count=5,
+                asset_type="vector",
+                style_id="vecpreset:flat-adobe-icon",
+            )
+
+        self.assertEqual(batch["mode"], "expand_winner")
+        self.assertEqual(batch["expansion_strategy"], "adjacent_series")
+        self.assertEqual(captured[0]["sys"], prompts.PROMPT_SYSTEM_INSTRUCTION)
+        self.assertIn("minimalist flat wall calendar with colorful shapes", captured[0]["parts"][0]["text"])
+        self.assertEqual(batch["count"], 2)
+        self.assertEqual(batch["guard_stats"]["filtered_similar"], 1)
+        self.assertEqual(batch["guard_stats"]["filtered_ip"], 1)
+        self.assertEqual(len(prompts.list_prompt_history()), 1)
 
 
 if __name__ == "__main__":

@@ -719,6 +719,255 @@ def generate_prompts(
     return batch
 
 
+EXPANSION_STRATEGIES: dict[str, str] = {
+    "adjacent_series": (
+        "Adjacent Series (Same Buyer, Different Subjects): keep the same paying buyer persona and commercial niche, "
+        "but generate genuinely different companion subjects, objects, or scenes that belong in the same brand/project collection."
+    ),
+    "use_case_angles": (
+        "New Commercial Layouts & Copy Space: expand the winning concept into distinct commercial layouts buyers license "
+        "(hero banners with left/right copy space, overhead flat lays, vertical social ads, isolated icons, or clean presentation backgrounds)."
+    ),
+    "seasonal_spin": (
+        "Seasonal & Campaign Spins (1-3 Months Ahead): adapt the winning buyer niche for upcoming seasonal marketing campaigns, "
+        "quarterly business cycles, and commercial holidays."
+    ),
+}
+
+
+def expand_winning_asset(
+    *,
+    winning_title: str,
+    winning_keywords: str = "",
+    winning_notes: str = "",
+    expansion_strategy: str = "adjacent_series",
+    count: int = 12,
+    asset_type: str = "image",
+    style_id: str = "",
+    style_template: str = "",
+    suffix: str | None = None,
+    structured: bool = False,
+    model: str | None = None,
+    reference_file: tuple[str, bytes] | None = None,
+) -> dict:
+    """Turn a proven/downloaded Adobe Stock asset into a series of fresh, non-similar, IP-safe follow-up prompts."""
+    clean_title = _normalize_ws(winning_title)
+    if not clean_title:
+        raise ValueError("Winning asset title or concept cannot be empty.")
+
+    count = max(1, min(100, int(count)))
+    asset_type = asset_type if asset_type in ("video", "image", "vector") else "image"
+    strategy_key = expansion_strategy if expansion_strategy in EXPANSION_STRATEGIES else "adjacent_series"
+    strategy_desc = EXPANSION_STRATEGIES[strategy_key]
+
+    settings = load_settings()
+    if suffix is None:
+        suffix = settings.get(f"suffix_{asset_type}", "")
+
+    style_name = "Custom Template"
+    if not style_template and style_id:
+        match = next((s for s in list_all_styles() if s["id"] == style_id), None)
+        if match:
+            style_template = match["description"]
+            style_name = match["name"]
+    elif style_id:
+        match = next((s for s in list_all_styles() if s["id"] == style_id), None)
+        if match:
+            style_name = match["name"]
+
+    warnings: list[str] = []
+    for label, text in (("Winning title", clean_title), ("Winning keywords", winning_keywords), ("Style template", style_template)):
+        hits = check_prompt_ip_risk(text)
+        if hits:
+            warnings.append(f"{label} contains potential IP/trademark term(s): " + ", ".join(hits))
+
+    visual_parts: list[dict] = []
+    if reference_file and reference_file[1]:
+        fname, raw_bytes = reference_file
+        try:
+            visual_parts = _bytes_to_image_part(raw_bytes, Path(fname or "winner.jpg").suffix)
+        except Exception as exc:
+            raise ValueError(f"Could not read winning asset preview ({fname}): {exc}") from exc
+
+    history_subjects = _recent_history_subjects(asset_type, clean_title, limit=150)
+    baseline_subjects = [clean_title] + history_subjects
+
+    chunk_size = 25
+    collected: list[dict] = []
+    accepted_subjects: list[str] = []
+    filtered_ip = 0
+    filtered_similar = 0
+    rejected_notes: list[str] = []
+    guard = 0
+    used_meta: dict = {}
+
+    while len(collected) < count and guard < 8:
+        guard += 1
+        need = min(chunk_size, count - len(collected))
+        avoid = [clean_title] + [x["subject"] for x in collected[-40:]] + history_subjects[:30]
+        if structured:
+            item_spec = (
+                "Return objects with 'subject' (concise core noun phrase), 'action' (looping motion/state), "
+                "'camera' (framing/camera motion), 'lighting' (lighting & palette), and 'negative' (things to avoid)."
+            )
+            schema = {
+                "type": "OBJECT",
+                "properties": {
+                    "items": {
+                        "type": "ARRAY",
+                        "items": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "subject": {"type": "STRING"},
+                                "action": {"type": "STRING"},
+                                "camera": {"type": "STRING"},
+                                "lighting": {"type": "STRING"},
+                                "negative": {"type": "STRING"},
+                            },
+                            "required": ["subject", "action", "camera", "lighting", "negative"],
+                        },
+                    }
+                },
+                "required": ["items"],
+            }
+        else:
+            kind_desc = (
+                "ONE short video scene: single subject, one simple looping action, and one camera movement (15-35 words)."
+                if asset_type == "video"
+                else (
+                    "ONE distinct clean vector illustration subject with clear silhouette and flat solid color zones (8-20 words)."
+                    if asset_type == "vector"
+                    else "ONE single stock illustration/photo subject described concretely (8-22 words)."
+                )
+            )
+            item_spec = f"Each entry in 'items' is an object {{\"subject\": \"...\"}} describing {kind_desc}"
+            schema = {
+                "type": "OBJECT",
+                "properties": {
+                    "items": {
+                        "type": "ARRAY",
+                        "items": {
+                            "type": "OBJECT",
+                            "properties": {"subject": {"type": "STRING"}},
+                            "required": ["subject"],
+                        },
+                    }
+                },
+                "required": ["items"],
+            }
+
+        prompt_lines = [
+            f"PROVEN WINNING ASSET (already licensed/downloaded on Adobe Stock): \"{clean_title}\".",
+            f"Expansion Strategy: {strategy_desc}",
+            f"DO NOT recreate, recolor, or paraphrase the original winning asset (that triggers Adobe Stock 'Similar content in our collection'). Generate {need} genuinely distinct follow-up {asset_type} concepts that appeal to the SAME paying buyer.",
+            item_spec,
+            f"Vary compositions, objects, settings, and props so every item stands on its own. {_RULES}",
+        ]
+        if _normalize_ws(winning_keywords):
+            prompt_lines.append(f"Winning asset keywords / tags: {_normalize_ws(winning_keywords)}")
+        if _normalize_ws(winning_notes):
+            prompt_lines.append(f"Contributor buyer angle / notes: {_normalize_ws(winning_notes)}")
+        if style_template:
+            prompt_lines.append(
+                "Note: visual style will be applied separately ('"
+                + style_template.replace("[SUBJECT]", "the subject")
+                + "'), so do not repeat style boilerplate."
+            )
+        if avoid:
+            prompt_lines.append("Avoid repeating the original winner or these already generated/past concepts: " + "; ".join(avoid[:50]))
+        if rejected_notes:
+            prompt_lines.append("Previous draft items were rejected for: " + "; ".join(rejected_notes[-6:]) + ". Produce completely fresh, IP-safe alternatives.")
+
+        raw, used_meta = call_gemini_json(
+            [{"text": "\n".join(prompt_lines)}, *visual_parts],
+            schema=schema,
+            model=model,
+            temperature=0.95,
+            timeout=60,
+            system_instruction=PROMPT_SYSTEM_INSTRUCTION,
+        )
+        items = raw.get("items") or []
+        if not items:
+            break
+        added_this_round = 0
+        round_ip = 0
+        round_sim = 0
+        for raw_item in items:
+            subj = _normalize_ws(raw_item.get("subject", ""))
+            if not subj:
+                continue
+            action = _normalize_ws(raw_item.get("action", ""))
+            camera = _normalize_ws(raw_item.get("camera", ""))
+            lighting = _normalize_ws(raw_item.get("lighting", ""))
+            ip_hits = check_prompt_ip_risk(" ".join(p for p in (subj, action, camera, lighting) if p))
+            if ip_hits:
+                filtered_ip += 1
+                round_ip += 1
+                rejected_notes.append(f"IP risk ({', '.join(ip_hits[:3])})")
+                continue
+            sim_match = find_similar_subject(subj, accepted_subjects + baseline_subjects)
+            if sim_match:
+                filtered_similar += 1
+                round_sim += 1
+                rejected_notes.append(f"too similar to '{sim_match}'")
+                continue
+            negative = _normalize_ws(
+                raw_item.get(
+                    "negative",
+                    "brands, logos, trademarks, copyrighted characters, recognizable people, landmarks, text, numbers, watermarks",
+                )
+            )
+            composed_subject = (
+                _normalize_ws(", ".join(p for p in (subj, action, camera, lighting) if p))
+                if structured
+                else subj
+            )
+            prompt_text = final_prompt(style_template, composed_subject, suffix)
+            accepted_subjects.append(subj)
+            collected.append({
+                "index": len(collected) + 1,
+                "type": asset_type,
+                "theme": clean_title,
+                "style": style_name,
+                "subject": subj,
+                "action": action,
+                "camera": camera,
+                "lighting": lighting,
+                "negative": negative,
+                "prompt": prompt_text,
+            })
+            added_this_round += 1
+            if len(collected) >= count:
+                break
+        if added_this_round == 0:
+            if (round_ip > 0 or round_sim > 0) and guard < 2:
+                continue
+            break
+
+    batch = {
+        "id": f"pb_{uuid.uuid4().hex[:8]}",
+        "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "mode": "expand_winner",
+        "expansion_strategy": strategy_key,
+        "source_winner": clean_title,
+        "theme": f"Expand: {clean_title[:60]}",
+        "type": asset_type,
+        "style": style_name,
+        "count": len(collected),
+        "model": used_meta.get("model", model or ""),
+        "key_label": used_meta.get("key_label", ""),
+        "warnings": warnings,
+        "guard_stats": {
+            "filtered_ip": filtered_ip,
+            "filtered_similar": filtered_similar,
+            "history_checked": len(history_subjects),
+        },
+        "items": collected,
+    }
+    save_prompt_batch_to_history(batch)
+    return batch
+
+
 def _format_chunk(chunk_items: list[dict], fmt: str, batch_number: int = 1) -> str:
     if fmt == "txt":
         return "\n".join(_normalize_ws(item.get("prompt", "")) for item in chunk_items if item.get("prompt"))
