@@ -188,6 +188,31 @@ class TestGeminiPool(unittest.TestCase):
         self.assertIn("Batch 4", labels)
         self.assertIn("Key 2", labels)
 
+    def test_system_instruction_forwarded_only_when_provided(self) -> None:
+        config.add_key("K1", "SYS_KEY_11111111", keys_file=self.keys_file)
+        captured: list[dict] = []
+
+        def transport(**kwargs):
+            captured.append(kwargs)
+            return 200, _ok_body({"ok": True})
+
+        gemini_pool.call_gemini_json(
+            [{"text": "hello"}],
+            system_instruction="Strict anti-similarity rule",
+            keys_file=self.keys_file,
+            settings_file=self.settings_file,
+            transport=transport,
+        )
+        self.assertEqual(captured[-1].get("system_instruction"), "Strict anti-similarity rule")
+
+        gemini_pool.call_gemini_json(
+            [{"text": "plain"}],
+            keys_file=self.keys_file,
+            settings_file=self.settings_file,
+            transport=transport,
+        )
+        self.assertNotIn("system_instruction", captured[-1])
+
 
 if __name__ == "__main__":
     unittest.main()

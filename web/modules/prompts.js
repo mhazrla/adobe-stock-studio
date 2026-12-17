@@ -257,10 +257,25 @@ function renderView() {
               </div>
               ${
                 currentBatch
-                  ? `<span class="badge teal">${(currentBatch.items || []).length} prompts | ${esc(currentBatch.type)}</span>`
+                  ? `<div class="row">
+                       <span class="badge teal">${(currentBatch.items || []).length} prompts | ${esc(currentBatch.type)}</span>
+                       ${
+                         currentBatch.guard_stats
+                           ? `<span class="badge ok" title="Filtered IP: ${Number(currentBatch.guard_stats.filtered_ip || 0)} | Filtered similar: ${Number(currentBatch.guard_stats.filtered_similar || 0)} | History checked: ${Number(currentBatch.guard_stats.history_checked || 0)}">IP &amp; Uniqueness Guard</span>`
+                           : ""
+                       }
+                     </div>`
                   : ""
               }
             </div>
+            ${
+              currentBatch && Array.isArray(currentBatch.warnings) && currentBatch.warnings.length
+                ? `<div class="state-box" style="margin-bottom:8px;">
+                     <span class="badge warn">IP Check Warning</span>
+                     <span style="margin-left:8px; font-size:0.82rem;">${esc(currentBatch.warnings.join(" | "))}</span>
+                   </div>`
+                : ""
+            }
 
             ${
               busyGen

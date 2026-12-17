@@ -131,6 +131,7 @@ def _default_transport(
     temperature: float,
     timeout: int,
     max_output_tokens: int,
+    system_instruction: str | None = None,
 ) -> tuple[int, str]:
     url = f"{GEMINI_BASE}/{urllib.parse.quote(model, safe='')}:generateContent"
     gen_cfg: dict = {
@@ -140,10 +141,12 @@ def _default_transport(
     }
     if schema is not None:
         gen_cfg["responseSchema"] = schema
-    payload = {
+    payload: dict = {
         "contents": [{"role": "user", "parts": parts}],
         "generationConfig": gen_cfg,
     }
+    if system_instruction and str(system_instruction).strip():
+        payload["systemInstruction"] = {"parts": [{"text": str(system_instruction).strip()}]}
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
@@ -235,6 +238,7 @@ def call_gemini_json(
     temperature: float = 0.8,
     timeout: int = 60,
     max_output_tokens: int = 8192,
+    system_instruction: str | None = None,
     key_id_override: str | None = None,
     fallback_model: str | None = None,
     keys_file: Path | None = None,
@@ -267,27 +271,24 @@ def call_gemini_json(
             klabel = key_entry["label"]
             raw_key = key_entry["key"]
             try:
-                status, body = send_fn(
-                    api_key=raw_key,
-                    model=current_model,
-                    parts=parts,
-                    schema=schema,
-                    temperature=temperature,
-                    timeout=timeout,
-                    max_output_tokens=max_output_tokens,
-                )
+                send_kwargs: dict = {
+                    "api_key": raw_key,
+                    "model": current_model,
+                    "parts": parts,
+                    "schema": schema,
+                    "temperature": temperature,
+                    "timeout": timeout,
+                    "max_output_tokens": max_output_tokens,
+                }
+                if system_instruction and str(system_instruction).strip():
+                    send_kwargs["system_instruction"] = str(system_instruction).strip()
+
+                status, body = send_fn(**send_kwargs)
                 if status == 400 and schema is not None:
                     kind, _ = _explain_http_error(status, body, current_model)
                     if kind == "schema":
-                        status, body = send_fn(
-                            api_key=raw_key,
-                            model=current_model,
-                            parts=parts,
-                            schema=None,
-                            temperature=temperature,
-                            timeout=timeout,
-                            max_output_tokens=max_output_tokens,
-                        )
+                        send_kwargs["schema"] = None
+                        status, body = send_fn(**send_kwargs)
 
                 if 200 <= status < 300:
                     parsed = _parse_generate_response(body)

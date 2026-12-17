@@ -155,6 +155,96 @@ class TestTrendsAndPrompts(unittest.TestCase):
 
         self.assertTrue(prompts.delete_prompt_history(batch["id"]))
 
+    def test_prompt_ip_and_similarity_guardrails(self) -> None:
+        # 1. IP risk detector
+        self.assertIn("iphone", prompts.check_prompt_ip_risk("Modern workspace with iPhone on desk"))
+        self.assertIn("nike", prompts.check_prompt_ip_risk("Runner wearing Nike sneakers"))
+        self.assertIn("studio ghibli", prompts.check_prompt_ip_risk("Forest cottage in Studio Ghibli style"))
+        self.assertIn("in the style of", prompts.check_prompt_ip_risk("Landscape in the style of Van Gogh"))
+        self.assertIn("van gogh", prompts.check_prompt_ip_risk("Landscape in the style of Van Gogh"))
+        self.assertIn("pixar style", prompts.check_prompt_ip_risk("Cute robot in Pixar style"))
+        self.assertIn("trending on artstation", prompts.check_prompt_ip_risk("Sci-fi city trending on ArtStation"))
+        self.assertIn("eiffel tower", prompts.check_prompt_ip_risk("Sunset behind Eiffel Tower"))
+        self.assertEqual(prompts.check_prompt_ip_risk("minimalist ceramic coffee mug on oak desk"), [])
+
+        # 2. Anti-similarity detector (catches color swaps / minor tweaks, allows distinct subjects)
+        self.assertIsNotNone(
+            prompts.find_similar_subject(
+                "blue ceramic coffee mug on wooden desk",
+                ["red ceramic coffee mug on wooden desk"],
+            )
+        )
+        self.assertIsNone(
+            prompts.find_similar_subject(
+                "fresh croissant on linen napkin",
+                ["ceramic coffee mug on oak desk"],
+            )
+        )
+
+        # 3. generate_prompts passes system_instruction, filters IP & duplicates, and checks history
+        seen_sys: list[str | None] = []
+        round1 = {
+            "items": [
+                {"subject": "cute Pikachu holding Starbucks cup"},
+                {"subject": "forest cabin in the style of Studio Ghibli"},
+                {"subject": "red ceramic pour over kettle on stone counter"},
+                {"subject": "blue ceramic pour over kettle on stone counter"},
+                {"subject": "overhead flat lay of roasted coffee beans on linen cloth"},
+            ]
+        }
+
+        def fake_gemini(parts, **kwargs):
+            seen_sys.append(kwargs.get("system_instruction"))
+            if len(seen_sys) == 1:
+                return round1, {"model": "gemini-test", "key_label": "K1"}
+            return {"items": []}, {"model": "gemini-test", "key_label": "K1"}
+
+        with mock.patch.object(prompts, "call_gemini_json", side_effect=fake_gemini):
+            batch1 = prompts.generate_prompts(
+                theme="coffee ritual with iPhone",
+                count=5,
+                asset_type="image",
+                style_id="preset:cute-grainy-gouache",
+                structured=False,
+            )
+
+        self.assertEqual(seen_sys[0], prompts.PROMPT_SYSTEM_INSTRUCTION)
+        self.assertEqual(batch1["count"], 2)
+        self.assertEqual(batch1["guard_stats"]["filtered_ip"], 2)
+        self.assertEqual(batch1["guard_stats"]["filtered_similar"], 1)
+        self.assertTrue(batch1["warnings"])
+        self.assertIn("iphone", batch1["warnings"][0].lower())
+
+        # Second batch on same theme should reject subjects already in history
+        round2 = {
+            "items": [
+                {"subject": "green ceramic pour over kettle on stone counter"},
+                {"subject": "steam rising from glass french press in morning sunlight"},
+            ]
+        }
+        with mock.patch.object(
+            prompts,
+            "call_gemini_json",
+            side_effect=[
+                (round2, {"model": "gemini-test", "key_label": "K1"}),
+                ({"items": []}, {"model": "gemini-test", "key_label": "K1"}),
+            ],
+        ):
+            batch2 = prompts.generate_prompts(
+                theme="coffee ritual",
+                count=3,
+                asset_type="image",
+                style_id="preset:cute-grainy-gouache",
+                structured=False,
+            )
+        self.assertEqual(batch2["count"], 1)
+        self.assertEqual(batch2["guard_stats"]["filtered_similar"], 1)
+        self.assertGreaterEqual(batch2["guard_stats"]["history_checked"], 2)
+        self.assertEqual(
+            batch2["items"][0]["subject"],
+            "steam rising from glass french press in morning sunlight",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

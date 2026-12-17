@@ -154,6 +154,159 @@ _RULES = (
     "or copyrighted characters. No text, letters, numbers, or watermarks inside the artwork."
 )
 
+PROMPT_SYSTEM_INSTRUCTION = """You are an Adobe Stock commercial prompt architect. Every prompt you produce must pass Adobe Stock's strict moderation without triggering "Similar content in our collection" or "Intellectual Property Refusal".
+
+1. ANTI-SIMILARITY ("Similar content in our collection" prevention):
+- Every item must represent a genuinely distinct visual concept, never a color swap, minor prop swap, angle-only tweak, or rephrased duplicate of another item in the batch or recent history.
+- Vary at least 3 visual dimensions across items: primary subject/object, action/pose/state, camera framing/composition (overhead flat lay, macro detail, wide establishing, side profile, diagonal composition, negative space left or right), setting/environment, and lighting/color mood.
+- Avoid overused AI stock cliches (glowing neon cyber brain, generic floating 3D globe, repetitive symmetrical mandalas, cliché smiling corporate handshake) unless requested with a specific original angle.
+
+2. INTELLECTUAL PROPERTY ("Intellectual Property Refusal" prevention):
+- Zero brands, logos, trademarks, or signature industrial designs: use generic unbranded equivalents (e.g. "minimalist ceramic mug", "matte unbranded smartphone", "modern electric sedan").
+- Zero copyrighted characters, franchises, or fictional universes (no Disney, Pixar, Marvel, DC, Star Wars, Harry Potter, Pokemon, Studio Ghibli, Barbie, Hello Kitty, Lego, Minecraft, Mario, etc.).
+- Zero artist names, studio names, "in the style of [Artist/Studio]" tags, or platform tags (no Van Gogh, Banksy, Wes Anderson, Miyazaki, Greg Rutkowski, Artgerm, Alphonse Mucha, Pixar style, Ghibli style, trending on ArtStation, etc.). Describe the visual medium and technique instead.
+- Zero real people, celebrities, politicians, athletes, or recognizable private individuals.
+- Zero trademarked/copyrighted landmarks, buildings, or protected symbols/insignia (no Eiffel Tower, Hollywood Sign, Sydney Opera House, Burj Khalifa, Louvre Pyramid, Empire State Building, Disneyland, Olympic rings, Red Cross emblem, real currency/credit cards, NASA/FIFA/NFL/NBA).
+- Zero readable text, letters, numbers, typography, UI logos, or watermarks inside the artwork.
+
+3. OUTPUT QUALITY:
+- Write strictly in clean, descriptive English suitable for stock image/video/vector generation."""
+
+IP_FORBIDDEN_TERMS: tuple[str, ...] = (
+    # Major commercial brands & products
+    "apple", "iphone", "ipad", "macbook", "airpods", "nike", "adidas", "puma", "reebok",
+    "coca-cola", "coca cola", "pepsi", "starbucks", "mcdonald's", "mcdonalds", "mcdonald",
+    "lego", "tesla", "ferrari", "lamborghini", "porsche", "bmw", "mercedes", "toyota",
+    "rolex", "gucci", "louis vuitton", "chanel", "prada", "hermes", "ikea",
+    "google", "amazon", "microsoft", "windows", "xbox", "playstation", "sony", "nintendo",
+    "canon", "nikon", "leica", "gopro", "dji", "netflix", "spotify", "meta",
+    "facebook", "instagram", "tiktok", "youtube", "twitter", "whatsapp",
+    # Franchises & copyrighted characters
+    "disney", "pixar", "marvel", "dc comics", "batman", "superman", "spider-man", "spiderman",
+    "iron man", "avengers", "star wars", "darth vader", "yoda", "grogu",
+    "harry potter", "hogwarts", "pokemon", "pikachu", "mario", "zelda", "sonic",
+    "studio ghibli", "totoro", "barbie", "hello kitty", "sanrio", "minecraft", "roblox",
+    "minions", "spongebob", "simpsons", "snoopy", "mickey mouse", "donald duck",
+    "transformers", "gundam",
+    # Style-copying / artist & platform triggers
+    "in the style of", "trending on artstation", "artstation", "deviantart", "behance",
+    "midjourney", "dall-e", "dalle", "stable diffusion", "shutterstock", "getty images", "adobe stock",
+    "van gogh", "picasso", "monet", "banksy", "andy warhol", "keith haring", "basquiat",
+    "yayoi kusama", "kaws", "wes anderson", "tim burton", "miyazaki", "greg rutkowski",
+    "artgerm", "alphonse mucha", "ghibli style", "pixar style", "disney style",
+    # Protected landmarks, institutions & symbols
+    "eiffel tower", "hollywood sign", "sydney opera house", "burj khalifa", "louvre pyramid",
+    "empire state building", "disneyland", "olympic rings", "red cross", "nasa", "fifa", "nfl", "nba",
+)
+
+_IP_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    (term, re.compile(r"(^|[^a-z0-9])" + re.escape(term) + r"(?=$|[^a-z0-9])", re.IGNORECASE))
+    for term in IP_FORBIDDEN_TERMS
+]
+
+_STOPWORDS = {
+    "a", "an", "the", "and", "or", "of", "for", "with", "in", "on", "to", "at", "by", "from",
+    "is", "are", "this", "that", "it", "its", "as", "be", "into", "over", "under", "near",
+    "style", "illustration", "image", "photo", "video", "clip", "vector", "background", "scene",
+}
+
+_COLOR_WORDS = {
+    "red", "blue", "green", "yellow", "orange", "purple", "pink", "black", "white", "gray",
+    "grey", "brown", "beige", "pastel", "bright", "dark", "light", "warm", "cool", "golden",
+    "silver", "teal", "cyan", "coral", "mint", "cream", "navy", "violet", "indigo", "magenta",
+    "turquoise", "amber", "emerald", "crimson", "ivory", "charcoal",
+}
+
+
+def check_prompt_ip_risk(text: object) -> list[str]:
+    """Return deduplicated list of forbidden brand/franchise/artist/landmark terms found in text."""
+    s = _normalize_ws(text)
+    if not s:
+        return []
+    hits: list[str] = []
+    seen: set[str] = set()
+    for term, pattern in _IP_PATTERNS:
+        if pattern.search(s) and term not in seen:
+            seen.add(term)
+            hits.append(term)
+    return hits
+
+
+def _content_tokens(text: object) -> list[str]:
+    out: list[str] = []
+    for tok in re.split(r"[^a-z0-9]+", str(text or "").lower()):
+        if len(tok) >= 2 and tok not in _STOPWORDS and tok not in _COLOR_WORDS:
+            out.append(tok)
+    return out
+
+
+def prompt_similarity_score(text_a: object, text_b: object) -> float:
+    """Compute Jaccard similarity over non-color, non-stopword content tokens."""
+    set_a = set(_content_tokens(text_a))
+    set_b = set(_content_tokens(text_b))
+    if not set_a or not set_b:
+        return 0.0
+    inter = len(set_a & set_b)
+    union = len(set_a) + len(set_b) - inter
+    return inter / union if union else 0.0
+
+
+def find_similar_subject(candidate: str, existing: list[str], threshold: float = 0.55) -> str | None:
+    """Return matching existing subject if candidate is too similar (exact, color-swap, or minor tweak)."""
+    cand_norm = _normalize_ws(candidate).lower()
+    if not cand_norm:
+        return None
+    cand_toks = _content_tokens(cand_norm)
+    cand_set = set(cand_toks)
+    cand_lead = cand_toks[:3] if len(cand_toks) >= 3 else []
+
+    for other in existing:
+        other_norm = _normalize_ws(other).lower()
+        if not other_norm:
+            continue
+        if cand_norm == other_norm:
+            return other
+        other_toks = _content_tokens(other_norm)
+        other_set = set(other_toks)
+        if not cand_set or not other_set:
+            continue
+        if cand_lead and len(other_toks) >= 3 and cand_lead == other_toks[:3]:
+            return other
+        if prompt_similarity_score(cand_norm, other_norm) >= threshold:
+            return other
+        smaller, larger = (cand_set, other_set) if len(cand_set) <= len(other_set) else (other_set, cand_set)
+        if len(smaller) >= 2 and smaller.issubset(larger) and (len(larger) - len(smaller)) <= 1:
+            return other
+    return None
+
+
+def _recent_history_subjects(asset_type: str, theme: str, limit: int = 150) -> list[str]:
+    """Collect recent subjects from prompt history, prioritizing matching asset_type and theme."""
+    hist = list_prompt_history()
+    if not hist:
+        return []
+    theme_toks = set(_content_tokens(theme))
+
+    def _priority(batch: dict) -> tuple[int, int]:
+        same_type = 1 if batch.get("type") == asset_type else 0
+        b_toks = set(_content_tokens(batch.get("theme", "")))
+        overlap = len(theme_toks & b_toks) if theme_toks and b_toks else 0
+        return (same_type, overlap)
+
+    ordered = sorted(hist, key=_priority, reverse=True)
+    subjects: list[str] = []
+    seen: set[str] = set()
+    for batch in ordered:
+        for item in batch.get("items") or []:
+            subj = _normalize_ws(item.get("subject", ""))
+            key = subj.lower()
+            if subj and key not in seen:
+                seen.add(key)
+                subjects.append(subj)
+                if len(subjects) >= limit:
+                    return subjects
+    return subjects
+
 
 def _normalize_ws(text: object) -> str:
     return re.sub(r"\s+", " ", str(text or "")).strip()
@@ -272,6 +425,7 @@ def magic_idea(asset_type: str = "video", model: str | None = None) -> str:
         model=model,
         temperature=1.0,
         timeout=30,
+        system_instruction=PROMPT_SYSTEM_INSTRUCTION,
     )
     return _normalize_ws(raw.get("theme", ""))
 
@@ -336,12 +490,13 @@ def analyze_reference_style(
         model=model,
         temperature=0.4,
         timeout=60,
+        system_instruction=PROMPT_SYSTEM_INSTRUCTION,
     )
     deduped = []
     seen = set()
     for s in raw.get("subjects") or []:
         c = _normalize_ws(s)
-        if c and c.lower() not in seen:
+        if c and c.lower() not in seen and not check_prompt_ip_risk(c):
             seen.add(c.lower())
             deduped.append(c)
     return {
@@ -385,16 +540,29 @@ def generate_prompts(
         if match:
             style_name = match["name"]
 
+    warnings: list[str] = []
+    theme_ip = check_prompt_ip_risk(clean_theme)
+    if theme_ip:
+        warnings.append("Theme contains potential IP/trademark term(s): " + ", ".join(theme_ip))
+    tpl_ip = check_prompt_ip_risk(style_template)
+    if tpl_ip:
+        warnings.append("Style template contains potential IP/trademark term(s): " + ", ".join(tpl_ip))
+
+    history_subjects = _recent_history_subjects(asset_type, clean_theme, limit=150)
+
     chunk_size = 25
     collected: list[dict] = []
-    seen_subjects: set[str] = set()
+    accepted_subjects: list[str] = []
+    filtered_ip = 0
+    filtered_similar = 0
+    rejected_notes: list[str] = []
     guard = 0
     used_meta: dict = {}
 
     while len(collected) < count and guard < 8:
         guard += 1
         need = min(chunk_size, count - len(collected))
-        avoid = [x["subject"] for x in collected[-50:]]
+        avoid = [x["subject"] for x in collected[-40:]] + history_subjects[:30]
         if structured:
             item_spec = (
                 "Return objects with 'subject' (concise core noun phrase), 'action' (looping motion/state), "
@@ -460,7 +628,9 @@ def generate_prompts(
                 + "'), so do not repeat style boilerplate."
             )
         if avoid:
-            prompt_lines.append("Avoid repeating these already generated concepts: " + "; ".join(avoid))
+            prompt_lines.append("Avoid repeating these already generated or past concepts: " + "; ".join(avoid[:50]))
+        if rejected_notes:
+            prompt_lines.append("Previous draft items were rejected for: " + "; ".join(rejected_notes[-6:]) + ". Produce completely fresh, IP-safe alternatives.")
 
         raw, used_meta = call_gemini_json(
             [{"text": "\n".join(prompt_lines)}],
@@ -468,29 +638,46 @@ def generate_prompts(
             model=model,
             temperature=0.95,
             timeout=60,
+            system_instruction=PROMPT_SYSTEM_INSTRUCTION,
         )
         items = raw.get("items") or []
         if not items:
             break
         added_this_round = 0
+        round_ip = 0
+        round_sim = 0
         for raw_item in items:
             subj = _normalize_ws(raw_item.get("subject", ""))
             if not subj:
                 continue
-            key = subj.lower()
-            if key in seen_subjects:
-                continue
-            seen_subjects.add(key)
             action = _normalize_ws(raw_item.get("action", ""))
             camera = _normalize_ws(raw_item.get("camera", ""))
             lighting = _normalize_ws(raw_item.get("lighting", ""))
-            negative = _normalize_ws(raw_item.get("negative", "text, watermark, logos, blurry artifacts"))
+            ip_hits = check_prompt_ip_risk(" ".join(p for p in (subj, action, camera, lighting) if p))
+            if ip_hits:
+                filtered_ip += 1
+                round_ip += 1
+                rejected_notes.append(f"IP risk ({', '.join(ip_hits[:3])})")
+                continue
+            sim_match = find_similar_subject(subj, accepted_subjects + history_subjects)
+            if sim_match:
+                filtered_similar += 1
+                round_sim += 1
+                rejected_notes.append(f"too similar to '{sim_match}'")
+                continue
+            negative = _normalize_ws(
+                raw_item.get(
+                    "negative",
+                    "brands, logos, trademarks, copyrighted characters, recognizable people, landmarks, text, numbers, watermarks",
+                )
+            )
             composed_subject = (
                 _normalize_ws(", ".join(p for p in (subj, action, camera, lighting) if p))
                 if structured
                 else subj
             )
             prompt_text = final_prompt(style_template, composed_subject, suffix)
+            accepted_subjects.append(subj)
             collected.append({
                 "index": len(collected) + 1,
                 "type": asset_type,
@@ -507,6 +694,8 @@ def generate_prompts(
             if len(collected) >= count:
                 break
         if added_this_round == 0:
+            if (round_ip > 0 or round_sim > 0) and guard < 2:
+                continue
             break
 
     batch = {
@@ -518,6 +707,12 @@ def generate_prompts(
         "count": len(collected),
         "model": used_meta.get("model", model or ""),
         "key_label": used_meta.get("key_label", ""),
+        "warnings": warnings,
+        "guard_stats": {
+            "filtered_ip": filtered_ip,
+            "filtered_similar": filtered_similar,
+            "history_checked": len(history_subjects),
+        },
         "items": collected,
     }
     save_prompt_batch_to_history(batch)
